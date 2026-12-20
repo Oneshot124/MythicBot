@@ -42,12 +42,12 @@
 </head>
 <body>
   <header>
-    <div class="brand">⚡ MythicBot — Dashboard</div>
     <div class="controls">
-      <input id="apiKey" type="password" placeholder="SUPPORT_API_KEY" />
+    <span style="color:#9ca3af;font-size:.9rem;">Connecté : <strong>{{ current_user.username }}</strong></span>
       <button onclick="refreshAll()">Actualiser</button>
+       <a class="btn" href="/logout">Déconnexion</a>
       <a class="btn primary" href="{{ invite_url }}" target="_blank" rel="noopener">Inviter</a>
-    </div>
+  </div>
   </header>
   <div class="tabs">
     <div class="tab active" onclick="showTab('tickets', this)">🎫 Tickets</div>
