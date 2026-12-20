@@ -2,8 +2,7 @@ import os
 import threading
 from flask import Flask, jsonify, render_template_string, request
 
-try:
-    from cogs.tickets import TICKETS_STORE
+try:a
 except ModuleNotFoundError:
     TICKETS_STORE = {}
 
