@@ -77,9 +77,9 @@
       document.getElementById(id).classList.add("active");
     }
     async function api(path) {
-      const r = await fetch(path, { headers: hdr() });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.json();
+  const r = await fetch(path);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json()
     }
     function renderSanctionsTable(targetId, rows) {
       const root = document.getElementById(targetId);
