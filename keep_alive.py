@@ -1,6 +1,7 @@
 import os
 from flask import Flask, jsonify, render_template_string, request
 from cogs.tickets import TICKETS_STORE
+import threading
 
 app = Flask(__name__)
 API_KEY = os.getenv("SUPPORT_API_KEY", "")
@@ -101,6 +102,16 @@ def reply_ticket(ticket_id: str):
     author = (body.get("author") or "Support Web").strip()
     if not content:
         return jsonify({"error": "empty_content"}), 400
+
+def start_keep_alive() -> None:
+    port = int(os.environ.get("PORT", 10000))
+
+    def _run() -> None:
+        app.run(host="0.0.0.0", port=port, use_reloader=False)
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+
     ticket["messages"].append({"author": author, "source": "web", "content": content})
     ticket["pending_discord_replies"] = ticket.get("pending_discord_replies", []) + [
         f"**{author} (Web) :** {content}"
