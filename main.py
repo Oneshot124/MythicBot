@@ -1,130 +1,53 @@
 import asyncio
 import os
 from pathlib import Path
-from dotenv import load_dotenv
 import discord
 from discord.ext import commands
-
+from dotenv import load_dotenv
 from keep_alive import start_keep_alive
 
 load_dotenv()
 
-
-GUILD_ID: int | None = None
+TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
+PREFIX = os.getenv("BOT_PREFIX", "?").strip() or "?"
+GUILD_ID_RAW = os.getenv("GUILD_ID", "").strip()
 
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 
-bot = commands.Bot(
-    command_prefix="?",
-    intents=intents,
-    help_command=None,
-)
 
+class MythicBot(commands.Bot):
+    def __init__(self):
+        super().__init__(command_prefix=PREFIX, intents=intents)
 
-async def load_cogs():
-    cogs_dir = Path(__file__).parent / "cogs"
-    for file in sorted(cogs_dir.glob("*.py")):
-        if file.name.startswith("_"):
-            continue
-        await bot.load_extension(f"cogs.{file.stem}")
+    async def setup_hook(self) -> None:
+        cogs_dir = Path(__file__).parent / "cogs"
+        for file in sorted(cogs_dir.glob("*.py")):
+            if file.name.startswith("_"):
+                continue
+            ext = f"cogs.{file.stem}"
+            await self.load_extension(ext)
 
-
-@bot.event
-async def on_ready():
-    try:
-        if GUILD_ID:
-            guild = discord.Object(id=GUILD_ID)
-            bot.tree.copy_global_to(guild=guild)
-            synced = await bot.tree.sync(guild=guild)
-            print(f"Connecté en tant que {bot.user} ({len(synced)} commande(s) slash synchronisée(s) sur le serveur {GUILD_ID})")
+        if GUILD_ID_RAW.isdigit():
+            guild = discord.Object(id=int(GUILD_ID_RAW))
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
         else:
-            synced = await bot.tree.sync()
-            print(f"Connecté en tant que {bot.user} ({len(synced)} commande(s) slash synchronisée(s) globalement)")
-    except discord.HTTPException as exc:
-        print(f"Connecté en tant que {bot.user}, mais erreur de synchro slash : {exc}")
+            await self.tree.sync()
+
+    async def on_ready(self) -> None:
+        print(f"Connecté en tant que {self.user} (ID: {self.user.id})")
 
 
-async def main():
-    token = os.getenv("DISCORD_TOKEN")
-    if not token:
-        raise RuntimeError("DISCORD_TOKEN est manquant (ajoute-le dans .env ou dans les variables d'environnement Render)")
-
+async def main() -> None:
+    if not TOKEN:
+        raise RuntimeError("DISCORD_TOKEN manquant dans l'environnement.")
     start_keep_alive()
-
+    bot = MythicBot()
     async with bot:
-        await load_cogs()
-        await bot.start(token)
+        await bot.start(TOKEN)
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        print("Bot arrêté.")
-import asyncio
-import os
-from pathlib import Path
-from dotenv import load_dotenv
-import discord
-from discord.ext import commands
-
-from keep_alive import start_keep_alive
-
-load_dotenv()
-
-
-GUILD_ID: int | None = None
-
-intents = discord.Intents.default()
-intents.message_content = True
-intents.members = True
-
-bot = commands.Bot(
-    command_prefix="?",
-    intents=intents,
-    help_command=None,
-)
-
-
-async def load_cogs():
-    cogs_dir = Path(__file__).parent / "cogs"
-    for file in sorted(cogs_dir.glob("*.py")):
-        if file.name.startswith("_"):
-            continue
-        await bot.load_extension(f"cogs.{file.stem}")
-
-
-@bot.event
-async def on_ready():
-    try:
-        if GUILD_ID:
-            guild = discord.Object(id=GUILD_ID)
-            bot.tree.copy_global_to(guild=guild)
-            synced = await bot.tree.sync(guild=guild)
-            print(f"Connecté en tant que {bot.user} ({len(synced)} commande(s) slash synchronisée(s) sur le serveur {GUILD_ID})")
-        else:
-            synced = await bot.tree.sync()
-            print(f"Connecté en tant que {bot.user} ({len(synced)} commande(s) slash synchronisée(s) globalement)")
-    except discord.HTTPException as exc:
-        print(f"Connecté en tant que {bot.user}, mais erreur de synchro slash : {exc}")
-
-
-async def main():
-    token = os.getenv("DISCORD_TOKEN")
-    if not token:
-        raise RuntimeError("DISCORD_TOKEN est manquant (ajoute-le dans .env ou dans les variables d'environnement Render)")
-
-    start_keep_alive()
-
-    async with bot:
-        await load_cogs()
-        await bot.start(token)
-
-
-if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        print("Bot arrêté.")
+    asyncio.run(main())
