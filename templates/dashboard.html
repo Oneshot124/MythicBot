@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MythicBot — Centre de contrôle</title>
+  <style>
+    :root { --bg:#090d16; --panel:#111827; --card:#172033; --line:#1f2937; --accent:#6366f1; --green:#10b981; --red:#ef4444; --amber:#f59e0b; --text:#f3f4f6; --muted:#9ca3af; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Inter,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; padding:1.1rem 2rem; border-bottom:1px solid var(--line); background:#0b1020; }
+    .brand { font-size:1.25rem; font-weight:800; }
+    .controls { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+    input, button, a.btn { padding:.55rem .85rem; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font-size:.9rem; text-decoration:none; }
+    button, a.btn.primary { background:var(--accent); border-color:var(--accent); font-weight:600; cursor:pointer; }
+    .tabs { display:flex; gap:.5rem; padding:.9rem 2rem; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+    .tab { background:var(--panel); border:1px solid var(--line); color:var(--muted); padding:.55rem 1rem; border-radius:8px; cursor:pointer; font-weight:600; }
+    .tab.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+    main { max-width:1200px; margin:0 auto; padding:1.5rem 2rem 4rem; }
+    .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:1rem; margin-bottom:1.5rem; }
+    .stat { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:1rem; }
+    .stat .label { color:var(--muted); font-size:.82rem; }
+    .stat .val { font-size:1.75rem; font-weight:800; margin-top:.25rem; }
+    .section { display:none; }
+    .section.active { display:block; }
+    .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:1.15rem; margin-bottom:1rem; }
+    .head { display:flex; justify-content:space-between; align-items:center; gap:.75rem; flex-wrap:wrap; }
+    .badge { padding:.2rem .55rem; border-radius:999px; font-size:.75rem; font-weight:700; text-transform:uppercase; }
+    .open { background:rgba(16,185,129,.2); color:var(--green); }
+    .closed { background:rgba(239,68,68,.2); color:var(--red); }
+    .mute { background:rgba(245,158,11,.2); color:var(--amber); }
+    .ordre_de_colle { background:rgba(99,102,241,.25); color:#a5b4fc; }
+    .msg { background:var(--card); border-left:3px solid var(--accent); padding:.5rem .8rem; margin:.45rem 0; border-radius:0 8px 8px 0; font-size:.92rem; }
+    .msg small { color:var(--muted); }
+    .reply { display:flex; gap:.5rem; margin-top:.75rem; }
+    .reply input { flex:1; }
+    table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+    th, td { padding:.75rem .95rem; text-align:left; border-bottom:1px solid var(--line); font-size:.9rem; }
+    th { background:var(--card); color:var(--muted); }
+    tr:last-child td { border-bottom:none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">⚡ MythicBot — Dashboard</div>
+    <div class="controls">
+      <input id="apiKey" type="password" placeholder="SUPPORT_API_KEY" />
+      <button onclick="refreshAll()">Actualiser</button>
+      <a class="btn primary" href="{{ invite_url }}" target="_blank" rel="noopener">Inviter</a>
+    </div>
+  </header>
+  <div class="tabs">
+    <div class="tab active" onclick="showTab('tickets', this)">🎫 Tickets</div>
+    <div class="tab" onclick="showTab('sanctions', this)">🔇 Sanctions & Mutes</div>
+    <div class="tab" onclick="showTab('colles', this)">🏫 Ordres de colle</div>
+    <div class="tab" onclick="showTab('logs', this)">📋 Logs</div>
+  </div>
+  <main>
+    <div class="stats">
+      <div class="stat"><div class="label">Tickets ouverts</div><div class="val" id="s-open">0</div></div>
+      <div class="stat"><div class="label">Total tickets</div><div class="val" id="s-tickets">0</div></div>
+      <div class="stat"><div class="label">Mutes actifs</div><div class="val" id="s-mutes">0</div></div>
+      <div class="stat"><div class="label">Ordres de colle actifs</div><div class="val" id="s-colles">0</div></div>
+    </div>
+    <section id="tickets" class="section active"></section>
+    <section id="sanctions" class="section"></section>
+    <section id="colles" class="section"></section>
+    <section id="logs" class="section"></section>
+  </main>
+  <script>
+    const key = () => document.getElementById("apiKey").value.trim();
+    const hdr = () => key() ? { "X-Api-Key": key() } : {};
+    function showTab(id, el) {
+      document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+      document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+      el.classList.add("active");
+      document.getElementById(id).classList.add("active");
+    }
+    async function api(path) {
+      const r = await fetch(path, { headers: hdr() });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }
+    function renderSanctionsTable(targetId, rows) {
+      const root = document.getElementById(targetId);
+      if (!rows.length) { root.innerHTML = "<p style='color:#9ca3af'>Aucune entrée.</p>"; return; }
+      root.innerHTML = `<table><thead><tr><th>Type</th><th>Membre</th><th>Modérateur</th><th>Durée</th><th>Motif</th><th>État</th><th>Date</th></tr></thead><tbody>${
+        rows.map(s => `<tr>
+          <td><span class="badge ${s.type}">${s.type}</span></td>
+          <td>${s.user_name} <code>(${s.user_id})</code></td>
+          <td>${s.moderator_name}</td>
+          <td>${s.duration}</td>
+          <td>${s.reason}</td>
+          <td>${s.active ? "Actif" : "Levée"}</td>
+          <td>${s.created_at}</td>
+        </tr>`).join("")
+      }</tbody></table>`;
+    }
+    async function refreshAll() {
+      try {
+        const [ov, tickets, sanctions, logs] = await Promise.all([
+          api("/api/overview"), api("/api/tickets"), api("/api/sanctions"), api("/api/logs")
+        ]);
+        document.getElementById("s-open").textContent = ov.tickets_open;
+        document.getElementById("s-tickets").textContent = ov.tickets_total;
+        document.getElementById("s-mutes").textContent = ov.mutes_active;
+        document.getElementById("s-colles").textContent = ov.colles_active;
+
+        const tRoot = document.getElementById("tickets");
+        tRoot.innerHTML = tickets.length ? "" : "<p style='color:#9ca3af'>Aucun ticket.</p>";
+        for (const t of tickets) {
+          const div = document.createElement("div");
+          div.className = "card";
+          div.innerHTML = `
+            <div class="head">
+              <div><strong>${t.id}</strong> — Demandeur : <strong>${t.author_name}</strong> <code>(${t.author_id})</code></div>
+              <span class="badge ${t.status}">${t.status}</span>
+            </div>
+            <p style="margin:.4rem 0 .7rem"><strong>Sujet :</strong> ${t.subject} <small style="color:#9ca3af">(${t.created_at})</small></p>
+            ${(t.messages || []).map(m => `<div class="msg"><strong>${m.author}</strong> <small>[${m.source} · ${m.time || ""}]</small><br>${m.content}</div>`).join("")}
+            <div class="reply">
+              <input id="in-${t.id}" placeholder="Répondre directement dans le ticket Discord..." />
+              <button onclick="sendReply('${t.id}')">Envoyer</button>
+            </div>
+          `;
+          tRoot.appendChild(div);
+        }
+
+        renderSanctionsTable("sanctions", sanctions);
+        renderSanctionsTable("colles", sanctions.filter(s => s.type === "ordre_de_colle"));
+
+        const lRoot = document.getElementById("logs");
+        lRoot.innerHTML = `<table><thead><tr><th>Événement</th><th>Détails</th><th>Date</th></tr></thead><tbody>${
+          logs.map(l => `<tr><td><code>${l.event_type}</code></td><td>${l.details}</td><td>${l.created_at}</td></tr>`).join("")
+        }</tbody></table>`;
+      } catch (e) {
+        alert("Erreur chargement dashboard : " + e.message);
+      }
+    }
+    async function sendReply(ticketId) {
+      const input = document.getElementById("in-" + ticketId);
+      const content = input.value.trim();
+      if (!content) return;
+      const r = await fetch(`/api/tickets/${encodeURIComponent(ticketId)}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...hdr() },
+        body: JSON.stringify({ content, author: "Support Web" })
+      });
+      if (r.ok) { input.value = ""; refreshAll(); }
+    }
+    refreshAll();
+  </script>
+</body>
+</html>
