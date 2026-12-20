@@ -5,7 +5,21 @@ from discord import app_commands
 from discord.ext import commands
 
 
-ALLOWED_USER_IDS: set[int] = set(123456789012345678)
+import os
+
+def _parse_allowed_ids(raw: object) -> set[int]:
+    if raw is None:
+        return set()
+    if isinstance(raw, int):
+        return {raw}
+    if isinstance(raw, (set, list, tuple)):
+        return {int(x) for x in raw if str(x).strip()}
+    return {int(part.strip()) for part in str(raw).split(",") if part.strip()}
+
+ALLOWED_USER_IDS: set[int] = _parse_allowed_ids(
+    os.getenv("ALLOWED_USER_IDS", {1578426858045841459})  # remplace par l'ID de ton ami
+)
+
 
 
 def _parse_duration(raw: str) -> timedelta | None:
