@@ -5,6 +5,9 @@ from discord import app_commands
 from discord.ext import commands
 
 
+ALLOWED_USER_IDS: set[int] = set(123456789012345678)
+
+
 def _parse_duration(raw: str) -> timedelta | None:
     match = re.fullmatch(r"(\d+)\s*([smhdj])", raw.strip().lower())
     if not match:
@@ -28,15 +31,31 @@ def _parse_duration(raw: str) -> timedelta | None:
     return delta
 
 
+async def _is_allowed_user(bot: commands.Bot, user: discord.abc.User) -> bool:
+    if user.id in ALLOWED_USER_IDS:
+        return True
+    return await bot.is_owner(user)
+
+
+def _owner_or_friend():
+    async def predicate(ctx: commands.Context) -> bool:
+        if await _is_allowed_user(ctx.bot, ctx.author):
+            return True
+        raise commands.NotOwner("Non autorisé")
+
+    return commands.check(predicate)
+
+
 class Admin(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    async def _is_owner_interaction(self, interaction: discord.Interaction) -> bool:
-        if await self.bot.is_owner(interaction.user):
+    async def _is_allowed_interaction(self, interaction: discord.Interaction) -> bool:
+        if await _is_allowed_user(self.bot, interaction.user):
             return True
         await interaction.response.send_message(
-            "Seul le propriétaire du bot peut utiliser cette commande.", ephemeral=True
+            "Seul le propriétaire du bot ou un co-admin autorisé peut utiliser cette commande.",
+            ephemeral=True,
         )
         return False
 
@@ -68,7 +87,7 @@ class Admin(commands.Cog):
             return "Permission refusée : vérifie que le bot a **Modérer les membres** et un rôle assez haut."
 
     @commands.command(name="say")
-    @commands.is_owner()
+    @_owner_or_friend()
     async def say(self, ctx: commands.Context, *, text: str):
         try:
             await ctx.message.delete()
@@ -79,7 +98,7 @@ class Admin(commands.Cog):
     @app_commands.command(name="say", description="Fait parler le bot dans ce salon")
     @app_commands.describe(texte="Le message à envoyer")
     async def slash_say(self, interaction: discord.Interaction, texte: str):
-        if not await self._is_owner_interaction(interaction):
+        if not await self._is_allowed_interaction(interaction):
             return
         if not interaction.channel or not isinstance(interaction.channel, discord.abc.Messageable):
             await interaction.response.send_message("Salon invalide.", ephemeral=True)
@@ -88,7 +107,7 @@ class Admin(commands.Cog):
         await interaction.response.send_message("Message envoyé.", ephemeral=True)
 
     @commands.command(name="clear")
-    @commands.is_owner()
+    @_owner_or_friend()
     async def clear(self, ctx: commands.Context, amount: int):
         if amount < 1 or amount > 100:
             await ctx.reply("Choisis un nombre entre **1** et **100**.", delete_after=5)
@@ -106,7 +125,7 @@ class Admin(commands.Cog):
     async def slash_clear(
         self, interaction: discord.Interaction, nombre: app_commands.Range[int, 1, 100]
     ):
-        if not await self._is_owner_interaction(interaction):
+        if not await self._is_allowed_interaction(interaction):
             return
         if not interaction.channel or not isinstance(interaction.channel, discord.TextChannel):
             await interaction.response.send_message("Commande utilisable dans un salon textuel.", ephemeral=True)
@@ -116,7 +135,7 @@ class Admin(commands.Cog):
         await interaction.followup.send(f"🧹 **{len(deleted)}** message(s) supprimé(s).", ephemeral=True)
 
     @commands.command(name="mute")
-    @commands.is_owner()
+    @_owner_or_friend()
     async def mute(
         self,
         ctx: commands.Context,
@@ -141,24 +160,32 @@ class Admin(commands.Cog):
         duree: str = "10m",
         raison: str = "Aucune raison précisée",
     ):
-        if not await self._is_owner_interaction(interaction):
+        if not await self._is_allowed_interaction(interaction):
             return
         result = await self._run_mute(interaction.guild, membre, duree, raison)
         await interaction.response.send_message(result)
 
-    @commands.command(name="unmute")
-    @commands.is_owner()
-    async def unmute(self, ctx: commands.Context, member: discord.Member):
+    @commands.command(name="unmute", aliases=["unkick", "untimeout"])
+    @_owner_or_friend()
+    async def unmute(
+        self,
+        ctx: commands.Context,
+        member: discord.Member,
+        *,
+        raison: str = "Fin de l'exclusion / mute",
+    ):
         try:
-            await member.timeout(None, reason="Unmute manuel")
-            await ctx.send(f"🔊 {member.mention} n'est plus mute.")
+            await member.timeout(None, reason=raison)
+            await ctx.send(f"🔊 {member.mention} n'est plus mute. **Raison :** {raison}")
         except discord.Forbidden:
             await ctx.reply("Permission refusée : vérifie que le bot a **Modérer les membres**.")
+        except discord.HTTPException as e:
+            await ctx.send(f"❌ Erreur Discord (`{e.status}`) : {e.text}")
 
     @app_commands.command(name="unmute", description="Retire le mute d'un membre")
     @app_commands.describe(membre="Membre à unmute")
     async def slash_unmute(self, interaction: discord.Interaction, membre: discord.Member):
-        if not await self._is_owner_interaction(interaction):
+        if not await self._is_allowed_interaction(interaction):
             return
         try:
             await membre.timeout(None, reason="Unmute manuel")
@@ -174,49 +201,11 @@ class Admin(commands.Cog):
     @unmute.error
     async def admin_error(self, ctx: commands.Context, error):
         if isinstance(error, (commands.NotOwner, commands.MissingPermissions)):
-            await ctx.reply("Seul le propriétaire du bot peut utiliser cette commande.", delete_after=5)
+            await ctx.reply("Commande réservée au propriétaire et aux co-admins autorisés.", delete_after=5)
         elif isinstance(error, commands.MissingRequiredArgument):
             await ctx.reply("Il manque un argument à ta commande.", delete_after=5)
         elif isinstance(error, commands.BadArgument):
             await ctx.reply("Argument invalide (vérifie le membre ou la valeur saisie).", delete_after=5)
-
-
-@commands.command(name="unmute", aliases=["unkick", "untimeout"])
-@commands.is_owner()
-async def unmute_member(
-    self,
-    ctx: commands.Context,
-    member: discord.Member,
-    *,
-    raison: str = "Fin de l'exclusion / mute",
-):
-    if not ctx.guild:
-        return
-    try:
-        await member.timeout(None, reason=raison)
-        await ctx.send(f"🔊 L'exclusion/mute de {member.mention} a été levée. **Raison :** {raison}")
-    except discord.Forbidden:
-        await ctx.send(
-            "❌ Impossible de lever l'exclusion : vérifie la permission **Modérer les membres** et la hiérarchie des rôles."
-        )
-    except discord.HTTPException as e:
-        await ctx.send(f"❌ Erreur Discord (`{e.status}`) : {e.text}")
-
-import discord
-from discord.ext import commands
-
-# Optionnel : ajoute d'autres IDs si tu veux autoriser un co-admin en MP.
-ALLOWED_DM_UNMUTE_IDS: set[int] = set()
-
-
-class Admin(commands.Cog):
-    def __init__(self, bot: commands.Bot):
-        self.bot = bot
-
-    async def _can_use_dm_unmute(self, user: discord.User | discord.abc.User) -> bool:
-        if user.id in ALLOWED_DM_UNMUTE_IDS:
-            return True
-        return await self.bot.is_owner(user)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -228,18 +217,15 @@ class Admin(commands.Cog):
         if not content.lower().startswith("!unmute"):
             return
 
-        if not await self._can_use_dm_unmute(message.author):
-            await message.channel.send("❌ Seul le propriétaire du bot peut utiliser cette commande en MP.")
+        if not await _is_allowed_user(self.bot, message.author):
+            await message.channel.send(
+                "❌ Seul le propriétaire du bot ou un co-admin autorisé peut utiliser cette commande en MP."
+            )
             return
 
-        # Formats acceptés :
-        # !unmute <guild_id> [raison...]
-        # !unmute <guild_id> <user_id> [raison...]
         parts = content.split()
         if len(parts) < 2:
-            await message.channel.send(
-                "Usage : `!unmute <id_serveur> [id_membre] [raison]`"
-            )
+            await message.channel.send("Usage : `!unmute <id_serveur> [id_membre] [raison]`")
             return
 
         try:
