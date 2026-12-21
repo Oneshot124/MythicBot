@@ -187,6 +187,45 @@ def api_sanctions():
 @login_required_api
 def api_logs():
     return jsonify(db.get_logs(150))
+def _parse_id_set(env_name: str) -> set[int]:
+    raw = os.getenv(env_name, "")
+    ids: set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if part.isdigit():
+            ids.add(int(part))
+    return ids
+
+
+ALLOWED_ROLE_IDS = _parse_id_set("ALLOWED_ROLE_IDS")
+GUILD_ID = os.getenv("GUILD_ID", "").strip()
+BOT_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
+
+
+def _user_has_allowed_role(user_id: int) -> bool:
+    if not (ALLOWED_ROLE_IDS and GUILD_ID and BOT_TOKEN):
+        return False
+
+    url = f"https://discord.com/api/v10/guilds/{GUILD_ID}/members/{user_id}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bot {BOT_TOKEN}",
+            "User-Agent": "MythicBot-Auth/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            member = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return False
+
+    role_ids = {int(r) for r in member.get("roles", []) if str(r).isdigit()}
+    return bool(role_ids & ALLOWED_ROLE_IDS)
+
+
+def _is_authorized_user(user_id: int) -> bool:
+    return (user_id in ALLOWED_USER_IDS) or _user_has_allowed_role(user_id)
 
 
 def start_keep_alive() -> None:
