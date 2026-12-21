@@ -14,6 +14,18 @@ def _connect() -> sqlite3.Connection:
 
 def init_db():
     with _connect() as conn:
+        # Dans init_db() :
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wheel_prizes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL,
+                emoji TEXT NOT NULL,
+                label TEXT NOT NULL
+            )
+            """
+        )
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS levels (
