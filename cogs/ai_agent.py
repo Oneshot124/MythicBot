@@ -110,7 +110,7 @@ def _call_gemini(prompt: str) -> str:
                     break
                 raise RuntimeError(f"Erreur API IA ({exc.code}) : {body}") from exc
             except (TimeoutError, urllib.error.URLError):
-                errors.append(f"{model}:timeout/réseau")
+                errors.append(f"{model}:timeout/reseau")
                 if attempt == 0:
                     time.sleep(1.5)
                     continue
@@ -146,10 +146,10 @@ class ConfirmServerPlanView(discord.ui.View):
         self.guild = guild
         self.plan = plan
 
-    @discord.ui.button(label="Exécuter le plan serveur", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="Executer le plan serveur", style=discord.ButtonStyle.success)
     async def execute(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not is_staff_member(interaction.user):
-            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            await interaction.response.send_message("Permission refusee.", ephemeral=True)
             return
 
         summary: list[str] = []
@@ -158,13 +158,13 @@ class ConfirmServerPlanView(discord.ui.View):
             clean = str(cat_name).strip()[:90]
             if clean and not discord.utils.get(self.guild.categories, name=clean):
                 await self.guild.create_category(name=clean, reason=f"/ai par {interaction.user}")
-                summary.append(f"catégorie `{clean}`")
+                summary.append(f"categorie `{clean}`")
 
         for role_name in (self.plan.get("roles") or [])[:12]:
             clean = str(role_name).strip()[:90]
             if clean and not discord.utils.get(self.guild.roles, name=clean):
                 await self.guild.create_role(name=clean, reason=f"/ai par {interaction.user}")
-                summary.append(f"rôle `{clean}`")
+                summary.append(f"role `{clean}`")
 
         for ch_spec in (self.plan.get("channels") or [])[:15]:
             if isinstance(ch_spec, dict):
@@ -199,7 +199,7 @@ class ConfirmServerPlanView(discord.ui.View):
                 try:
                     await member.timeout(discord.utils.utcnow() + timedelta(minutes=mins), reason=reason)
                 except discord.Forbidden:
-                    summary.append(f"{kind} refusé (permissions) -> {member}")
+                    summary.append(f"{kind} refuse (permissions) -> {member}")
                     continue
                 db.add_sanction(
                     kind,
@@ -217,4 +217,54 @@ class ConfirmServerPlanView(discord.ui.View):
             item.disabled = True
         report = ", ".join(summary) or "aucune modification"
         db.add_log("AI_EXEC", f"{interaction.user} : {report}")
-        await interaction.response.edit_message(content=f"✅ Exécuté : {report}", view=self)
+        await interaction.response.edit_message(content=f"Execute : {report}", view=self)
+
+
+class AIAgent(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+
+    @app_commands.command(name="ai", description="Agent IA complet pour gerer et configurer le serveur")
+    @app_commands.describe(instruction="Ce que l'IA doit faire (roles, salons, categories, sanctions, reponses)")
+    async def ai(self, interaction: discord.Interaction, instruction: str):
+        if not interaction.guild:
+            await interaction.response.send_message("Serveur uniquement.", ephemeral=True)
+            return
+
+        await interaction.response.defer()
+        prompt = (
+            "Tu es un agent administrateur Discord. Reponds UNIQUEMENT en JSON valide avec cette structure : "
+            '{"reply":"...", "categories":["..."], "roles":["..."], '
+            '"channels":[{"name":"...","type":"text|voice"}], '
+            '"sanctions":[{"user_id":0,"type":"mute|colle","minutes":15,"reason":"..."}]}. '
+            f"Serveur : {interaction.guild.name}. Instruction : {instruction}"
+        )
+        try:
+            raw = await asyncio.to_thread(_call_gemini, prompt)
+            plan = _extract_plan(raw)
+        except Exception as exc:
+            await interaction.followup.send(f"Erreur : {exc}", ephemeral=True)
+            return
+
+        embed = discord.Embed(
+            title="Agent IA - Plan serveur",
+            description=str(plan.get("reply", ""))[:1800],
+            color=discord.Color.blurple(),
+        )
+        for field, label in [
+            ("categories", "Categories"),
+            ("roles", "Roles"),
+            ("channels", "Salons"),
+            ("sanctions", "Sanctions"),
+        ]:
+            vals = plan.get(field) or []
+            if vals:
+                embed.add_field(name=label, value=json.dumps(vals, ensure_ascii=False)[:950], inline=False)
+
+        has_actions = any(plan.get(k) for k in ("categories", "roles", "channels", "sanctions"))
+        view = ConfirmServerPlanView(interaction.guild, plan) if has_actions else None
+        await interaction.followup.send(embed=embed, view=view)
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(AIAgent(bot))
