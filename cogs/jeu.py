@@ -7,43 +7,52 @@ from discord.ext import commands
 import database as db
 from perme import is_staff_member
 
-DEFAULT_WHEEL_ITEMS = [
-    ("💎", "Jackpot +500 XP"),
-    ("🔥", "Coup critique"),
-    ("🍀", "Chance +100 XP"),
-    ("💀", "Malédiction"),
-    ("🛡️", "Bouclier"),
-    ("⚡", "Éclair"),
-    ("🪙", "Pièce +50 XP"),
-    ("🎁", "Coffret mystère"),
+# (emoji, label, weight)
+DEFAULT_WHEEL_ITEMS: list[tuple[str, str, int]] = [
+    ("💎", "Jackpot +500 XP", 1),
+    ("🔥", "Coup critique", 3),
+    ("🍀", "Chance +100 XP", 6),
+    ("💀", "Malédiction", 5),
+    ("🛡️", "Bouclier", 6),
+    ("⚡", "Éclair", 4),
+    ("🪙", "Pièce +50 XP", 8),
+    ("🎁", "Coffret mystère", 3),
 ]
 
 
-def _get_guild_wheel(guild_id: int) -> list[tuple[str, str]]:
+def _get_guild_wheel(guild_id: int) -> list[tuple[str, str, int]]:
     rows = db.get_wheel_prizes(guild_id)
     if len(rows) >= 2:
-        return [(emoji, label) for _, emoji, label in rows]
+        return [(emoji, label, weight) for _, emoji, label, weight in rows]
     return DEFAULT_WHEEL_ITEMS
 
 
+def _pick_weighted_index(items: list[tuple[str, str, int]]) -> int:
+    weights = [max(1, min(10, w)) for _, _, w in items]
+    return random.choices(range(len(items)), weights=weights, k=1)[0]
+
+
 def _render_wheel_embed(
-    items: list[tuple[str, str]],
+    items: list[tuple[str, str, int]],
     index: int,
     *,
     spinning: bool,
     author: discord.abc.User,
 ) -> discord.Embed:
     n = len(items)
+    total_weight = sum(max(1, min(10, w)) for _, _, w in items) or 1
     lines = []
     for offset in range(-2, 3):
         i = (index + offset) % n
-        emoji, label = items[i]
+        emoji, label, weight = items[i]
+        pct = (weight / total_weight) * 100
         if offset == 0:
-            lines.append(f"➡️ **{emoji} {label}** ⬅️")
+            lines.append(f"➡️ **{emoji} {label}** *(poids {weight}/10 · {pct:.0f}%)* ⬅️")
         else:
-            lines.append(f"  {emoji} {label}")
+            lines.append(f"  {emoji} {label} *(poids {weight}/10)*")
 
-    emoji, label = items[index % n]
+    emoji, label, weight = items[index % n]
+    pct = (weight / total_weight) * 100
     color = discord.Color.gold() if not spinning else discord.Color.blurple()
     title = "🎡 Roue de la fortune — Résultat !" if not spinning else "🎡 Roue de la fortune — Rotation..."
 
@@ -51,7 +60,7 @@ def _render_wheel_embed(
     embed.description = "\n".join(lines)
     embed.add_field(
         name="Résultat" if not spinning else "En cours",
-        value=f"**{emoji} {label}**",
+        value=f"**{emoji} {label}** — rareté/poids **{weight}/10** ({pct:.1f}%)",
         inline=False,
     )
     embed.set_footer(text=f"Lancée par {author.display_name}")
@@ -75,6 +84,7 @@ class WheelView(discord.ui.View):
             return
 
         items = _get_guild_wheel(self.guild_id)
+        target_idx = _pick_weighted_index(items)
         self.busy = True
         button.disabled = True
         await interaction.response.edit_message(
@@ -82,7 +92,7 @@ class WheelView(discord.ui.View):
             view=self,
         )
 
-        final_idx = await run_wheel_animation(interaction.message, items, interaction.user)
+        final_idx = await run_wheel_animation(interaction.message, items, interaction.user, target_idx)
         button.disabled = False
         self.busy = False
         await interaction.message.edit(
@@ -93,12 +103,13 @@ class WheelView(discord.ui.View):
 
 async def run_wheel_animation(
     message: discord.Message | None,
-    items: list[tuple[str, str]],
+    items: list[tuple[str, str, int]],
     author: discord.abc.User,
+    target_idx: int,
 ) -> int:
     n = len(items)
-    start = random.randrange(n)
     steps = random.randint(7, 11)
+    start = (target_idx - steps) % n
     idx = start
 
     for step in range(steps):
@@ -110,7 +121,7 @@ async def run_wheel_animation(
                 await message.edit(embed=_render_wheel_embed(items, idx, spinning=True, author=author))
             except discord.HTTPException:
                 break
-    return idx
+    return target_idx
 
 
 class RPSView(discord.ui.View):
@@ -163,6 +174,7 @@ class JeuCog(commands.Cog):
             return
 
         items = _get_guild_wheel(interaction.guild.id)
+        target_idx = _pick_weighted_index(items)
         view = WheelView(interaction.user.id, interaction.guild.id)
         view.busy = True
         for item in view.children:
@@ -174,7 +186,7 @@ class JeuCog(commands.Cog):
             view=view,
         )
         msg = await interaction.original_response()
-        final_idx = await run_wheel_animation(msg, items, interaction.user)
+        final_idx = await run_wheel_animation(msg, items, interaction.user, target_idx)
 
         for item in view.children:
             item.disabled = False
@@ -184,9 +196,19 @@ class JeuCog(commands.Cog):
             view=view,
         )
 
-    @jeu_group.command(name="roue_ajouter", description="Ajoute un lot à la roue du serveur (staff)")
-    @app_commands.describe(emoji="Emoji du lot (ex: 🎟️)", lot="Nom du lot (ex: VIP 1 jour)")
-    async def roue_ajouter(self, interaction: discord.Interaction, emoji: str, lot: str):
+    @jeu_group.command(name="roue_ajouter", description="Ajoute un lot avec rareté/poids (1 à 10) (staff)")
+    @app_commands.describe(
+        emoji="Emoji du lot (ex: 🎟️)",
+        lot="Nom du lot (ex: VIP 1 jour)",
+        poids="1 = très rare, 5 = normal, 10 = très fréquent",
+    )
+    async def roue_ajouter(
+        self,
+        interaction: discord.Interaction,
+        emoji: str,
+        lot: str,
+        poids: app_commands.Range[int, 1, 10] = 5,
+    ):
         if not interaction.guild:
             await interaction.response.send_message("Serveur uniquement.", ephemeral=True)
             return
@@ -194,13 +216,13 @@ class JeuCog(commands.Cog):
             await interaction.response.send_message("Permission refusée.", ephemeral=True)
             return
 
-        prize_id = db.add_wheel_prize(interaction.guild.id, emoji.strip(), lot.strip())
+        prize_id = db.add_wheel_prize(interaction.guild.id, emoji.strip(), lot.strip(), int(poids))
         await interaction.response.send_message(
-            f"Lot **#{prize_id}** ajouté : {emoji.strip()} **{lot.strip()}**.",
+            f"Lot **#{prize_id}** ajouté : {emoji.strip()} **{lot.strip()}** (poids **{int(poids)}/10**).",
             ephemeral=True,
         )
 
-    @jeu_group.command(name="roue_liste", description="Liste les lots actifs de la roue")
+    @jeu_group.command(name="roue_liste", description="Liste les lots actifs et leurs chances")
     async def roue_liste(self, interaction: discord.Interaction):
         if not interaction.guild:
             await interaction.response.send_message("Serveur uniquement.", ephemeral=True)
@@ -208,11 +230,19 @@ class JeuCog(commands.Cog):
 
         rows = db.get_wheel_prizes(interaction.guild.id)
         if not rows:
-            txt = "\n".join(f"• {e} {l}" for e, l in DEFAULT_WHEEL_ITEMS)
+            total = sum(w for _, _, w in DEFAULT_WHEEL_ITEMS) or 1
+            txt = "\n".join(
+                f"• {e} {l} — poids {w}/10 ({w / total * 100:.1f}%)"
+                for e, l, w in DEFAULT_WHEEL_ITEMS
+            )
             await interaction.response.send_message(f"**Lots par défaut :**\n{txt}", ephemeral=True)
             return
 
-        txt = "\n".join(f"• **#{pid}** {e} {l}" for pid, e, l in rows)
+        total = sum(w for _, _, _, w in rows) or 1
+        txt = "\n".join(
+            f"• **#{pid}** {e} {l} — poids {w}/10 ({w / total * 100:.1f}%)"
+            for pid, e, l, w in rows
+        )
         await interaction.response.send_message(f"**Lots personnalisés :**\n{txt}", ephemeral=True)
 
     @jeu_group.command(name="roue_supprimer", description="Supprime un lot par son ID (staff)")
