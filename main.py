@@ -48,7 +48,7 @@ class MythicBot(commands.Bot):
 
 async def main():
     if not TOKEN:
-        raise RuntimeError("DISCORD_TOKEN manquante.")
+        raise RuntimeError("DISCORD_TOKEN manquante dans les variables d'environnement.")
     db.init_db()
     start_keep_alive()
     bot = MythicBot()
