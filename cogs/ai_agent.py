@@ -89,4 +89,4 @@ def _call_gemini(prompt: str) -> str:
 
     candidates = list(dict.fromkeys(FALLBACK_MODELS))
     available = _get_cached_models()
-    ordered = [m for m in candidates if not available or m in available
+    ordered = [m for m in candidates if not available or m in available]
