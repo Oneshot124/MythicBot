@@ -31,18 +31,16 @@ class MythicBot(commands.Bot):
             await self.load_extension(f"cogs.{file.stem}")
             print(f"[COG] Chargé : cogs.{file.stem}")
 
-               if GUILD_ID.isdigit():
+        if GUILD_ID.isdigit():
             guild = discord.Object(id=int(GUILD_ID))
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
-            
             self.tree.clear_commands(guild=None)
             await self.tree.sync()
             print(f"[SYNC] Slash synchronisées uniquement sur {GUILD_ID}")
         else:
             await self.tree.sync()
             print("[SYNC] Slash synchronisées globalement")
-
 
     async def on_ready(self) -> None:
         print(f"MythicBot connecté : {self.user} ({self.user.id})")
