@@ -195,6 +195,39 @@ def set_spell_config(
             (guild_id, category_id, channel_id, role_id, cooldown_seconds),
         )
         conn.commit()
+def get_wheel_prizes(guild_id: int) -> list[tuple[int, str, str]]:
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, emoji, label FROM wheel_prizes WHERE guild_id = ? ORDER BY id ASC",
+            (guild_id,),
+        ).fetchall()
+        return [(int(r["id"]), str(r["emoji"]), str(r["label"])) for r in rows]
+
+
+def add_wheel_prize(guild_id: int, emoji: str, label: str) -> int:
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO wheel_prizes (guild_id, emoji, label) VALUES (?, ?, ?)",
+            (guild_id, emoji[:8], label[:80]),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def remove_wheel_prize(guild_id: int, prize_id: int) -> int:
+    with _connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM wheel_prizes WHERE guild_id = ? AND id = ?",
+            (guild_id, prize_id),
+        )
+        conn.commit()
+        return cur.rowcount
+
+
+def clear_wheel_prizes(guild_id: int):
+    with _connect() as conn:
+        conn.execute("DELETE FROM wheel_prizes WHERE guild_id = ?", (guild_id,))
+        conn.commit()
 
 
 def get_spell_config(guild_id: int):
