@@ -217,4 +217,4 @@ class ConfirmServerPlanView(discord.ui.View):
             item.disabled = True
         report = ", ".join(summary) or "aucune modification"
         db.add_log("AI_EXEC", f"{interaction.user} : {report}")
-        await interaction.response.edit_message(content=f"✅ Exécuté : {
+        await interaction.response.edit_message(content=f"✅ Exécuté : {report}", view=self)
