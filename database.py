@@ -166,7 +166,7 @@ def close_ticket_db(ticket_id: str | None = None, channel_id: int | None = None)
         conn.commit()
 
 
-# --- Sanctions / Mutes / Ordres de colle ---
+
 def add_sanction(
     s_type: str,
     guild_id: int,
@@ -208,7 +208,7 @@ def deactivate_sanctions(user_id: int, s_type: str) -> None:
         conn.commit()
 
 
-# --- Logs ---
+
 def add_log(event_type: str, details: str) -> None:
     with get_conn() as conn:
         conn.execute("INSERT INTO logs (event_type, details, created_at) VALUES (?, ?, ?)", (event_type, details, now_str()))
@@ -221,7 +221,7 @@ def get_logs(limit: int = 150) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-# --- Config serveur ---
+
 def _ensure_guild_row(conn: sqlite3.Connection, guild_id: int) -> None:
     conn.execute("INSERT OR IGNORE INTO guild_config (guild_id) VALUES (?)", (guild_id,))
 
@@ -267,6 +267,21 @@ def add_blocked_word(guild_id: int, word: str) -> list[str]:
         conn.execute("UPDATE guild_config SET blocked_words_json = ? WHERE guild_id = ?", (json.dumps(ordered), guild_id))
         conn.commit()
     return ordered
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sanctions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                moderator_id INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                duration TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
 
 
 def get_blocked_words(guild_id: int) -> list[str]:
