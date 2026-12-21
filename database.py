@@ -1,273 +1,52 @@
-import json
+import os
 import sqlite3
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
-DB_PATH = Path(__file__).parent / "mythicbot.db"
+DB_PATH = Path(os.getenv("DB_PATH", "mythicbot.db"))
 
 
-def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+def _connect() -> sqlite3.Connection:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def now_str() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-
-def init_db() -> None:
-    with get_conn() as conn:
+def init_db():
+    with _connect() as conn:
         conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS tickets (
-                id TEXT PRIMARY KEY,
-                guild_id INTEGER,
-                channel_id INTEGER,
-                author_id INTEGER,
-                author_name TEXT,
-                subject TEXT,
-                status TEXT,
-                created_at TEXT,
-                closed_at TEXT,
-                messages_json TEXT,
-                pending_replies_json TEXT
+            CREATE TABLE IF NOT EXISTS levels (
+                guild_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                xp INTEGER NOT NULL DEFAULT 0,
+                level INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id)
             )
             """
         )
         conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS sanctions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                type TEXT,
-                guild_id INTEGER,
-                user_id INTEGER,
-                user_name TEXT,
-                moderator_id INTEGER,
-                moderator_name TEXT,
-                reason TEXT,
-                duration TEXT,
-                active INTEGER DEFAULT 1,
-                created_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                event_type TEXT,
-                details TEXT,
-                created_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS guild_config (
+            CREATE TABLE IF NOT EXISTS counting_config (
                 guild_id INTEGER PRIMARY KEY,
-                log_channel_id INTEGER,
-                treve_active INTEGER DEFAULT 0,
-                blocked_words_json TEXT DEFAULT '[]'
+                channel_id INTEGER NOT NULL,
+                current_number INTEGER NOT NULL DEFAULT 0,
+                best_number INTEGER NOT NULL DEFAULT 0,
+                last_user_id INTEGER NOT NULL DEFAULT 0
             )
             """
         )
         conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS ai_actions_queue (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                guild_id INTEGER,
+            CREATE TABLE IF NOT EXISTS spell_config (
+                guild_id INTEGER PRIMARY KEY,
+                category_id INTEGER,
                 channel_id INTEGER,
-                payload_json TEXT,
-                status TEXT DEFAULT 'pending',
-                created_at TEXT
+                role_id INTEGER,
+                cooldown_seconds INTEGER NOT NULL DEFAULT 5
             )
             """
         )
-        conn.commit()
-
-
-# --- Tickets ---
-def add_ticket(ticket_id: str, guild_id: int, channel_id: int, author_id: int, author_name: str, subject: str) -> None:
-    msgs = [{"author": author_name, "source": "discord", "content": subject, "time": now_str()}]
-    with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO tickets (
-                id, guild_id, channel_id, author_id, author_name, subject,
-                status, created_at, messages_json, pending_replies_json
-            ) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, '[]')
-            """,
-            (ticket_id, guild_id, channel_id, author_id, author_name, subject, now_str(), json.dumps(msgs)),
-        )
-        conn.commit()
-
-
-def get_tickets() -> list[dict[str, Any]]:
-    with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM tickets ORDER BY created_at DESC").fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["messages"] = json.loads(d.pop("messages_json") or "[]")
-        d["pending_replies"] = json.loads(d.pop("pending_replies_json") or "[]")
-        out.append(d)
-    return out
-
-
-def add_ticket_message(
-    ticket_id: str | None = None,
-    channel_id: int | None = None,
-    author: str = "",
-    source: str = "discord",
-    content: str = "",
-    queue_for_discord: bool = False,
-) -> bool:
-    with get_conn() as conn:
-        if ticket_id:
-            row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
-        else:
-            row = conn.execute("SELECT * FROM tickets WHERE channel_id = ? AND status = 'open'", (channel_id,)).fetchone()
-        if not row:
-            return False
-        msgs = json.loads(row["messages_json"] or "[]")
-        msgs.append({"author": author, "source": source, "content": content, "time": now_str()})
-        pending = json.loads(row["pending_replies_json"] or "[]")
-        if queue_for_discord:
-            pending.append(f"**{author} (Site) :** {content}")
-        conn.execute(
-            "UPDATE tickets SET messages_json = ?, pending_replies_json = ? WHERE id = ?",
-            (json.dumps(msgs), json.dumps(pending), row["id"]),
-        )
-        conn.commit()
-    return True
-
-
-def pop_pending_replies() -> list[tuple[str, int, list[str]]]:
-    out = []
-    with get_conn() as conn:
-        rows = conn.execute("SELECT id, channel_id, pending_replies_json FROM tickets WHERE pending_replies_json != '[]'").fetchall()
-        for r in rows:
-            pending = json.loads(r["pending_replies_json"] or "[]")
-            if pending:
-                out.append((r["id"], r["channel_id"], pending))
-                conn.execute("UPDATE tickets SET pending_replies_json = '[]' WHERE id = ?", (r["id"],))
-        conn.commit()
-    return out
-
-
-def close_ticket_db(ticket_id: str | None = None, channel_id: int | None = None) -> None:
-    with get_conn() as conn:
-        if ticket_id:
-            conn.execute("UPDATE tickets SET status = 'closed', closed_at = ? WHERE id = ?", (now_str(), ticket_id))
-        else:
-            conn.execute("UPDATE tickets SET status = 'closed', closed_at = ? WHERE channel_id = ?", (now_str(), channel_id))
-        conn.commit()
-
-
-
-def add_sanction(
-    s_type: str,
-    guild_id: int,
-    user_id: int,
-    user_name: str,
-    mod_id: int,
-    mod_name: str,
-    reason: str,
-    duration: str = "N/A",
-) -> None:
-    with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO sanctions (
-                type, guild_id, user_id, user_name, moderator_id, moderator_name,
-                reason, duration, active, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-            """,
-            (s_type, guild_id, user_id, user_name, mod_id, mod_name, reason, duration, now_str()),
-        )
-        conn.commit()
-
-
-def get_sanctions(s_type: str | None = None) -> list[dict[str, Any]]:
-    with get_conn() as conn:
-        if s_type:
-            rows = conn.execute("SELECT * FROM sanctions WHERE type = ? ORDER BY id DESC LIMIT 150", (s_type,)).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM sanctions ORDER BY id DESC LIMIT 150").fetchall()
-    return [dict(r) for r in rows]
-
-
-def deactivate_sanctions(user_id: int, s_type: str) -> None:
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE sanctions SET active = 0 WHERE user_id = ? AND type = ? AND active = 1",
-            (user_id, s_type),
-        )
-        conn.commit()
-
-
-
-def add_log(event_type: str, details: str) -> None:
-    with get_conn() as conn:
-        conn.execute("INSERT INTO logs (event_type, details, created_at) VALUES (?, ?, ?)", (event_type, details, now_str()))
-        conn.commit()
-
-
-def get_logs(limit: int = 150) -> list[dict[str, Any]]:
-    with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
-
-
-
-def _ensure_guild_row(conn: sqlite3.Connection, guild_id: int) -> None:
-    conn.execute("INSERT OR IGNORE INTO guild_config (guild_id) VALUES (?)", (guild_id,))
-
-
-def set_log_channel(guild_id: int, channel_id: int) -> None:
-    with get_conn() as conn:
-        _ensure_guild_row(conn, guild_id)
-        conn.execute("UPDATE guild_config SET log_channel_id = ? WHERE guild_id = ?", (channel_id, guild_id))
-        conn.commit()
-
-
-def get_log_channel(guild_id: int) -> int | None:
-    with get_conn() as conn:
-        row = conn.execute("SELECT log_channel_id FROM guild_config WHERE guild_id = ?", (guild_id,)).fetchone()
-    return row["log_channel_id"] if row else None
-
-
-def toggle_treve(guild_id: int) -> bool:
-    with get_conn() as conn:
-        _ensure_guild_row(conn, guild_id)
-        row = conn.execute("SELECT treve_active FROM guild_config WHERE guild_id = ?", (guild_id,)).fetchone()
-        new_val = 0 if (row and row["treve_active"]) else 1
-        conn.execute("UPDATE guild_config SET treve_active = ? WHERE guild_id = ?", (new_val, guild_id))
-        conn.commit()
-    return bool(new_val)
-
-
-def is_treve_active(guild_id: int) -> bool:
-    with get_conn() as conn:
-        row = conn.execute("SELECT treve_active FROM guild_config WHERE guild_id = ?", (guild_id,)).fetchone()
-    return bool(row and row["treve_active"])
-
-
-def add_blocked_word(guild_id: int, word: str) -> list[str]:
-    clean = word.lower().strip()
-    with get_conn() as conn:
-        _ensure_guild_row(conn, guild_id)
-        row = conn.execute("SELECT blocked_words_json FROM guild_config WHERE guild_id = ?", (guild_id,)).fetchone()
-        words = set(json.loads(row["blocked_words_json"] or "[]"))
-        if clean:
-            words.add(clean)
-        ordered = sorted(words)
-        conn.execute("UPDATE guild_config SET blocked_words_json = ? WHERE guild_id = ?", (json.dumps(ordered), guild_id))
-        conn.commit()
-    return ordered
-
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS sanctions (
@@ -282,12 +61,187 @@ def add_blocked_word(guild_id: int, word: str) -> list[str]:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.commit()
 
 
-def get_blocked_words(guild_id: int) -> list[str]:
-    with get_conn() as conn:
-        row = conn.execute("SELECT blocked_words_json FROM guild_config WHERE guild_id = ?", (guild_id,)).fetchone()
-    return json.loads(row["blocked_words_json"] or "[]") if row else []
+def add_log(kind: str, detail: str):
+    with _connect() as conn:
+        conn.execute("INSERT INTO logs (kind, detail) VALUES (?, ?)", (kind, detail[:500]))
+        conn.commit()
 
 
-init_db()
+def add_xp(guild_id: int, user_id: int, amount: int) -> tuple[int, int, bool]:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT xp, level FROM levels WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        ).fetchone()
+        xp = (row["xp"] if row else 0) + amount
+        old_level = row["level"] if row else 0
+        new_level = int((xp / 100) ** 0.5) * 1 + (xp // 150)
+        conn.execute(
+            """
+            INSERT INTO levels (guild_id, user_id, xp, level)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                xp = excluded.xp,
+                level = excluded.level
+            """,
+            (guild_id, user_id, xp, new_level),
+        )
+        conn.commit()
+        return xp, new_level, new_level > old_level
+
+
+def get_level(guild_id: int, user_id: int) -> tuple[int, int]:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT xp, level FROM levels WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        ).fetchone()
+        if not row:
+            return 0, 0
+        return int(row["xp"]), int(row["level"])
+
+
+def get_leaderboard(guild_id: int, limit: int = 10) -> list[tuple[int, int, int]]:
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT user_id, xp, level FROM levels
+            WHERE guild_id = ?
+            ORDER BY xp DESC
+            LIMIT ?
+            """,
+            (guild_id, limit),
+        ).fetchall()
+        return [(int(r["user_id"]), int(r["xp"]), int(r["level"])) for r in rows]
+
+
+def set_counting_channel(guild_id: int, channel_id: int):
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO counting_config (guild_id, channel_id, current_number, best_number, last_user_id)
+            VALUES (?, ?, 0, 0, 0)
+            ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id
+            """,
+            (guild_id, channel_id),
+        )
+        conn.commit()
+
+
+def get_counting(guild_id: int):
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT * FROM counting_config WHERE guild_id = ?",
+            (guild_id,),
+        ).fetchone()
+
+
+def update_counting(guild_id: int, current_number: int, best_number: int, last_user_id: int):
+    with _connect() as conn:
+        conn.execute(
+            """
+            UPDATE counting_config
+            SET current_number = ?, best_number = ?, last_user_id = ?
+            WHERE guild_id = ?
+            """,
+            (current_number, best_number, last_user_id, guild_id),
+        )
+        conn.commit()
+
+
+def set_spell_config(
+    guild_id: int,
+    category_id: int | None,
+    channel_id: int | None,
+    role_id: int | None,
+    cooldown_seconds: int = 5,
+):
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO spell_config (guild_id, category_id, channel_id, role_id, cooldown_seconds)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET
+                category_id = excluded.category_id,
+                channel_id = excluded.channel_id,
+                role_id = excluded.role_id,
+                cooldown_seconds = excluded.cooldown_seconds
+            """,
+            (guild_id, category_id, channel_id, role_id, cooldown_seconds),
+        )
+        conn.commit()
+
+
+def get_spell_config(guild_id: int):
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT * FROM spell_config WHERE guild_id = ?",
+            (guild_id,),
+        ).fetchone()
+
+
+def add_sanction(
+    guild_id: int,
+    user_id: int,
+    kind: str,
+    moderator_id: int,
+    reason: str,
+    duration: str | None = None,
+) -> int:
+    with _connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO sanctions (guild_id, user_id, kind, moderator_id, reason, duration)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (guild_id, user_id, kind, moderator_id, reason[:300], duration),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def get_sanctions(guild_id: int, user_id: int) -> list[sqlite3.Row]:
+    with _connect() as conn:
+        return conn.execute(
+            """
+            SELECT * FROM sanctions
+            WHERE guild_id = ? AND user_id = ?
+            ORDER BY id DESC
+            """,
+            (guild_id, user_id),
+        ).fetchall()
+
+
+def count_warns(guild_id: int, user_id: int) -> int:
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS total FROM sanctions
+            WHERE guild_id = ? AND user_id = ? AND kind = 'warn'
+            """,
+            (guild_id, user_id),
+        ).fetchone()
+        return int(row["total"]) if row else 0
+
+
+def clear_warns(guild_id: int, user_id: int) -> int:
+    with _connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM sanctions WHERE guild_id = ? AND user_id = ? AND kind = 'warn'",
+            (guild_id, user_id),
+        )
+        conn.commit()
+        return cur.rowcount
