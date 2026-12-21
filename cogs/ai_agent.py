@@ -13,7 +13,57 @@ import database as db
 from perme import is_staff_member
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip().removeprefix("models/")
+FALLBACK_MODELS = [
+    m.strip().removeprefix("models/")
+    for m in [GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+    if m.strip()
+]
+
+
+def _post_gemini(model: str, prompt: str) -> str:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{model}:generateContent?key={GEMINI_API_KEY}"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.4},
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    parts = [
+        p["text"]
+        for c in raw.get("candidates", [])
+        for p in c.get("content", {}).get("parts", [])
+        if "text" in p
+    ]
+    return "".join(parts).strip()
+
+
+def _call_gemini(prompt: str) -> str:
+    if not GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY manquante sur Render.")
+
+    tried = []
+    last_error = ""
+    for model in dict.fromkeys(FALLBACK_MODELS):
+        tried.append(model)
+        try:
+            return _post_gemini(model, prompt)
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")[:300]
+            last_error = f"{model} -> HTTP {exc.code}: {body}"
+            if exc.code != 404:
+                raise RuntimeError(f"Erreur API IA ({exc.code}) : {body}") from exc
+
+    raise RuntimeError(f"Erreur API IA (404) sur {', '.join(tried)} | {last_error}")
 
 
 def _call_gemini(prompt: str) -> str:
