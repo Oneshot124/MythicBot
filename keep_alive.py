@@ -5,8 +5,7 @@ from flask import Flask
 app = Flask("keep_alive")
 
 
-@app.get("/")
-@app.head("/")
+@app.route("/", methods=["GET", "HEAD"])
 def home():
     return "MythicBot OK", 200
 
