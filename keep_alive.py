@@ -178,9 +178,8 @@ GUEST_HTML = """
   </div>
 </body>
 </html>
-"""
 
-STAFF_HTML = """
+STAFF_HTML =
 <!doctype html>
 <html lang="fr">
 <head>
@@ -282,4 +281,4 @@ STAFF_HTML = """
         </div>
       </div>
 
-      <div style="display:flex;align-items:center;gap:1
+      <div style="display:flex;align-items:center;gap:1"
