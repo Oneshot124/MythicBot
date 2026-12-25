@@ -5,6 +5,13 @@ from discord.ext import commands
 import database as db
 from keep_alive import set_bot_status, start_keep_alive
 
+EXTENSIONS = (
+    "cogs.moderation",
+    "cogs.niveaux",
+    "cogs.roles_setup",
+    "cogs.salons",
+)
+
 db.init_db()
 
 # Format : ID:Pseudo:MotDePasse (ou ID:Pseudo:MotDePasse:staff)
@@ -19,7 +26,30 @@ start_keep_alive()
 
 intents = discord.Intents.default()
 intents.members = True
-bot = commands.Bot(command_prefix="!", intents=intents)
+intents.message_content = True
+
+
+class MythicBot(commands.Bot):
+    def __init__(self):
+        super().__init__(command_prefix="!", intents=intents)
+
+    async def setup_hook(self) -> None:
+        for ext in EXTENSIONS:
+            await self.load_extension(ext)
+            print(f"[COG] Chargé : {ext}")
+
+        guild_raw = os.getenv("GUILD_ID", "").strip()
+        if guild_raw.isdigit():
+            guild = discord.Object(id=int(guild_raw))
+            self.tree.copy_global_to(guild=guild)
+            synced_guild = await self.tree.sync(guild=guild)
+            print(f"[SYNC] Guild {guild.id} : {[c.name for c in synced_guild]}")
+        else:
+            synced_global = await self.tree.sync()
+            print(f"[SYNC] Global : {[c.name for c in synced_global]}")
+
+
+bot = MythicBot()
 
 
 @bot.event
@@ -30,7 +60,7 @@ async def on_ready():
         bot_id=bot.user.id if bot.user else None,
         guilds=len(bot.guilds),
     )
-    await bot.tree.sync()
+    print(f"[READY] Connecté en tant que {bot.user} ({len(bot.guilds)} serveur(s))")
 
 
 token = os.getenv("DISCORD_TOKEN", "").strip()
