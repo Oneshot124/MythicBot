@@ -24,13 +24,103 @@ BOT_STATE = {
     "started_at": time.time(),
 }
 
-DASHBOARD_HTML = """
+GUEST_HTML = """
 <!doctype html>
 <html lang="fr">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MythicBot — Studio Panel</title>
+  <title>MythicBot — Connexion Staff</title>
+  <style>
+    :root {
+      --bg: #090d14;
+      --panel: #111827;
+      --line: #233047;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --accent-2: #22d3ee;
+    }
+    * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; color: var(--text);
+      display: grid; place-items: center; padding: 24px;
+      background:
+        radial-gradient(800px 420px at 50% -10%, rgba(99,102,241,.28), transparent 60%),
+        var(--bg);
+    }
+    .box {
+      width: 100%; max-width: 440px;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 28px;
+    }
+    .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+    .mark {
+      width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #051018; font-weight: 900;
+    }
+    .pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: rgba(16,185,129,.14); color: #6ee7b7; border: 1px solid rgba(16,185,129,.4);
+    }
+    .pill.off { background: rgba(239,68,68,.14); color: #fca5a5; border-color: rgba(239,68,68,.4); }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    p { margin: 0 0 18px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+    input {
+      width: 100%; padding: 12px 14px; border-radius: 12px; margin-bottom: 12px;
+      border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 14px;
+    }
+    button {
+      width: 100%; padding: 12px 14px; border: 0; border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent), #4f46e5); color: #fff;
+      font-weight: 700; font-size: 14px; cursor: pointer;
+    }
+    .flash {
+      margin-bottom: 14px; padding: 10px 12px; border-radius: 11px; font-size: 13px;
+      background: rgba(239,68,68,.14); border: 1px solid rgba(239,68,68,.4); color: #fecaca;
+    }
+    .stats {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 20px;
+    }
+    .stat { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; text-align: center; }
+    .stat strong { display: block; font-size: 18px; }
+    .stat span { color: var(--muted); font-size: 11px; }
+  </style>
+</head>
+<body>
+  <main class="box">
+    <div class="head">
+      <div class="mark">MB</div>
+      <span class="pill {{ '' if state.online else 'off' }}">{{ "BOT EN LIGNE" if state.online else "BOT HORS LIGNE" }}</span>
+    </div>
+    <h1>{{ state.bot_name }}</h1>
+    <p>Espace réservé au staff. Entre ton mot de passe personnel Discord pour ouvrir le panneau.</p>
+
+    {% if flash_msg %}
+      <div class="flash">{{ flash_msg }}</div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('login_password') }}">
+      <input type="password" name="password" placeholder="Mot de passe staff" required autocomplete="current-password">
+      <button type="submit">Se connecter en tant que staff</button>
+    </form>
+
+    <div class="stats">
+      <div class="stat"><strong>{{ state.guilds }}</strong><span>Serveurs</span></div>
+      <div class="stat"><strong>{{ sanctions_count }}</strong><span>Sanctions</span></div>
+      <div class="stat"><strong>{{ players_count }}</strong><span>Joueurs</span></div>
+    </div>
+  </main>
+</body>
+</html>
+"""
+
+STAFF_HTML = """
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MythicBot — Panel Staff</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -46,19 +136,16 @@ DASHBOARD_HTML = """
     }
     * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
     body {
-      margin: 0;
-      color: var(--text);
+      margin: 0; color: var(--text); min-height: 100vh; padding: 24px;
       background:
         radial-gradient(900px 420px at 10% -10%, rgba(99,102,241,.22), transparent 60%),
         radial-gradient(700px 380px at 90% 0%, rgba(34,211,238,.14), transparent 55%),
         var(--bg);
-      min-height: 100vh;
-      padding: 24px;
     }
     .app { max-width: 1240px; margin: 0 auto; }
     .topbar {
       display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
-      background: rgba(18,24,38,.9); border: 1px solid var(--line); border-radius: 16px;
+      background: rgba(18,24,38,.92); border: 1px solid var(--line); border-radius: 16px;
       padding: 16px 20px; margin-bottom: 18px;
     }
     .brand { display: flex; align-items: center; gap: 14px; }
@@ -66,20 +153,11 @@ DASHBOARD_HTML = """
       width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
       background: linear-gradient(135deg, var(--accent), var(--accent-2)); font-weight: 900; color: #061018;
     }
-    .status-pill {
-      display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px;
-      border-radius: 999px; font-size: 13px; font-weight: 700;
-    }
-    .status-on { background: rgba(16,185,129,.15); color: #6ee7b7; border: 1px solid rgba(16,185,129,.45); }
-    .status-off { background: rgba(239,68,68,.15); color: #fca5a5; border: 1px solid rgba(239,68,68,.45); }
     .user-chip {
       display: inline-flex; align-items: center; gap: 10px; background: var(--panel-2);
       border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px 5px 6px; font-size: 13px;
     }
     .user-chip img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
-    .login-box {
-      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-    }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       border: 0; border-radius: 10px; padding: 9px 14px; font-weight: 600; font-size: 13px;
@@ -133,31 +211,18 @@ DASHBOARD_HTML = """
       <div class="brand">
         <div class="brand-mark">MB</div>
         <div>
-          <div style="font-size:18px;font-weight:800;">{{ state.bot_name }}</div>
+          <div style="font-size:18px;font-weight:800;">{{ state.bot_name }} — Studio Staff</div>
           <div style="color:var(--muted);font-size:12px;">ID {{ state.bot_id or "—" }} · Uptime {{ uptime }} · Serveur {{ guild_id or "—" }}</div>
         </div>
       </div>
 
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <span class="status-pill {{ 'status-on' if state.online else 'status-off' }}">
-          ● {{ "EN LIGNE" if state.online else "HORS LIGNE" }}
-        </span>
-
-        {% if user %}
-          <div class="user-chip">
-            {% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="avatar">{% endif %}
-            <span><strong>{{ user.username }}</strong> <code>{{ user.id }}</code></span>
-            <span style="color:{{ '#6ee7b7' if has_access else '#fca5a5' }};font-weight:700;">
-              {{ user.role_label|upper }}
-            </span>
-          </div>
-          <a class="btn ghost" href="{{ url_for('logout') }}">Déconnexion</a>
-        {% else %}
-          <form class="login-box" method="post" action="{{ url_for('login_password') }}">
-            <input type="password" name="password" placeholder="Mot de passe Discord perso" required autocomplete="current-password">
-            <button class="btn" type="submit">Connexion</button>
-          </form>
-        {% endif %}
+        <div class="user-chip">
+          {% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="avatar">{% endif %}
+          <span><strong>{{ user.username }}</strong> <code>{{ user.id }}</code></span>
+          <span style="color:#6ee7b7;font-weight:700;">STAFF</span>
+        </div>
+        <a class="btn ghost" href="{{ url_for('logout') }}">Déconnexion</a>
       </div>
     </header>
 
@@ -173,28 +238,27 @@ DASHBOARD_HTML = """
       <button class="tab-btn" data-tab="logs">Logs ({{ logs|length }})</button>
     </nav>
 
-    <!-- OVERVIEW -->
     <section id="tab-overview" class="tab-pane active">
       <div class="kpis">
         <div class="card"><div class="kpi-label">Serveurs</div><div class="kpi-val">{{ state.guilds }}</div></div>
         <div class="card"><div class="kpi-label">Sanctions</div><div class="kpi-val">{{ sanctions|length }}</div></div>
         <div class="card"><div class="kpi-label">Joueurs classés</div><div class="kpi-val">{{ leaderboard|length }}</div></div>
-        <div class="card"><div class="kpi-label">Comptes panel</div><div class="kpi-val">{{ accounts|length }}</div></div>
+        <div class="card"><div class="kpi-label">Comptes staff</div><div class="kpi-val">{{ accounts|length }}</div></div>
       </div>
 
       <div class="card" style="margin-bottom:16px;">
-        <div style="font-weight:700;margin-bottom:8px;">Rôles détectés sur le serveur pour l'utilisateur connecté</div>
-        {% if user and guild_roles %}
+        <div style="font-weight:700;margin-bottom:8px;">Rôles Discord détectés sur le serveur</div>
+        {% if guild_roles %}
           {% for r in guild_roles if r.id in user_roles %}
             <span class="role-badge">
               <span class="dot" style="background:{{ r.color_hex }};"></span>
               {{ r.name }} <code>{{ r.id }}</code>
             </span>
           {% else %}
-            <span style="color:var(--muted);font-size:13px;">Aucun rôle détecté sur le serveur (ou accès via compte panel).</span>
+            <span style="color:var(--muted);font-size:13px;">Aucun rôle détecté sur le serveur.</span>
           {% endfor %}
         {% else %}
-          <span style="color:var(--muted);font-size:13px;">Connecte-toi avec ton mot de passe personnel pour t'identifier.</span>
+          <span style="color:var(--muted);font-size:13px;">Liste des rôles indisponible.</span>
         {% endif %}
       </div>
 
@@ -228,7 +292,6 @@ DASHBOARD_HTML = """
       </div>
     </section>
 
-    <!-- SANCTIONS -->
     <section id="tab-sanctions" class="tab-pane">
       <div class="card">
         <div class="search-row">
@@ -255,28 +318,27 @@ DASHBOARD_HTML = """
       </div>
     </section>
 
-    <!-- LEVELS & REWARDS -->
     <section id="tab-levels" class="tab-pane">
       <div class="grid-2" style="margin-bottom:16px;">
         <form class="card" method="post" action="{{ url_for('action_level') }}">
           <h3 style="margin:0 0 10px;">Définir le niveau d'un membre</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <input name="user_id" placeholder="ID membre Discord" required {% if not has_access %}disabled{% endif %}>
-            <input name="level" type="number" min="0" max="500" placeholder="Niveau" required style="width:110px;" {% if not has_access %}disabled{% endif %}>
-            <button class="btn" type="submit" {% if not has_access %}disabled{% endif %}>Appliquer</button>
+            <input name="user_id" placeholder="ID membre Discord" required>
+            <input name="level" type="number" min="0" max="500" placeholder="Niveau" required style="width:110px;">
+            <button class="btn" type="submit">Appliquer</button>
           </div>
         </form>
 
         <form class="card" method="post" action="{{ url_for('action_reward_add') }}">
           <h3 style="margin:0 0 10px;">Ajouter une récompense de niveau</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <input name="level" type="number" min="1" max="500" placeholder="Niveau" required style="width:105px;" {% if not has_access %}disabled{% endif %}>
-            <select name="role_id" {% if not has_access %}disabled{% endif %}>
+            <input name="level" type="number" min="1" max="500" placeholder="Niveau" required style="width:105px;">
+            <select name="role_id">
               {% for r in guild_roles %}
                 <option value="{{ r.id }}">{{ r.name }}</option>
               {% endfor %}
             </select>
-            <button class="btn" type="submit" {% if not has_access %}disabled{% endif %}>Ajouter</button>
+            <button class="btn" type="submit">Ajouter</button>
           </div>
         </form>
       </div>
@@ -292,14 +354,10 @@ DASHBOARD_HTML = """
                   <td>Niv. <strong>{{ rw["level"] }}</strong></td>
                   <td>{{ role_map.get(rw["role_id"], rw["role_id"]) }}</td>
                   <td>
-                    {% if has_access %}
-                      <form method="post" action="{{ url_for('action_reward_del') }}" style="display:inline;">
-                        <input type="hidden" name="level" value="{{ rw['level'] }}">
-                        <button class="btn danger" type="submit">Retirer</button>
-                      </form>
-                    {% else %}
-                      <span style="color:var(--muted);">Lecture seule</span>
-                    {% endif %}
+                    <form method="post" action="{{ url_for('action_reward_del') }}" style="display:inline;">
+                      <input type="hidden" name="level" value="{{ rw['level'] }}">
+                      <button class="btn danger" type="submit">Retirer</button>
+                    </form>
                   </td>
                 </tr>
               {% else %}
@@ -325,7 +383,6 @@ DASHBOARD_HTML = """
       </div>
     </section>
 
-    <!-- ROLES & ACCESS -->
     <section id="tab-roles" class="tab-pane">
       <form class="card" method="post" action="{{ url_for('action_roles_multi') }}" style="margin-bottom:16px;">
         <div class="search-row">
@@ -333,65 +390,53 @@ DASHBOARD_HTML = """
             <h3 style="margin:0;">Rôles autorisés (commandes & accès)</h3>
             <div style="color:var(--muted);font-size:12px;">Coche les rôles Discord considérés comme staff/spécial.</div>
           </div>
-          <button class="btn warn" type="submit" {% if not has_access %}disabled{% endif %}>Enregistrer la sélection</button>
+          <button class="btn warn" type="submit">Enregistrer la sélection</button>
         </div>
 
         {% if guild_roles %}
           <div class="role-grid">
             {% for r in guild_roles %}
               <label class="role-check">
-                <input type="checkbox" name="role_ids" value="{{ r.id }}"
-                  {% if r.id in allowed_roles %}checked{% endif %}
-                  {% if not has_access %}disabled{% endif %}>
+                <input type="checkbox" name="role_ids" value="{{ r.id }}" {% if r.id in allowed_roles %}checked{% endif %}>
                 <span class="dot" style="background:{{ r.color_hex }};"></span>
                 <span>{{ r.name }}</span>
               </label>
             {% endfor %}
           </div>
         {% else %}
-          <div style="color:var(--muted);font-size:13px;">Impossible de charger la liste des rôles (`DISCORD_TOKEN` / `GUILD_ID`).</div>
+          <div style="color:var(--muted);font-size:13px;">Impossible de charger la liste des rôles.</div>
         {% endif %}
       </form>
 
       <div class="grid-2">
         <form class="card" method="post" action="{{ url_for('action_account_save') }}">
-          <h3 style="margin:0 0 10px;">Créer / modifier un mot de passe Discord</h3>
+          <h3 style="margin:0 0 10px;">Créer / modifier un mot de passe staff</h3>
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <input name="discord_user_id" placeholder="ID Discord (ex: 123456789012345678)" required {% if not is_admin %}disabled{% endif %}>
-            <input name="username" placeholder="Pseudo Discord" required {% if not is_admin %}disabled{% endif %}>
-            <input name="password" type="password" placeholder="Mot de passe unique (min. 6 car.)" required {% if not is_admin %}disabled{% endif %}>
-            <select name="role_label" {% if not is_admin %}disabled{% endif %}>
-              <option value="staff">staff</option>
-              <option value="admin">admin</option>
-              <option value="viewer">viewer</option>
-            </select>
-            <button class="btn" type="submit" {% if not is_admin %}disabled{% endif %}>Enregistrer le compte</button>
+            <input name="discord_user_id" placeholder="ID Discord (ex: 1471452287879745567)" required>
+            <input name="username" placeholder="Pseudo Discord" required>
+            <input name="password" type="password" placeholder="Mot de passe unique (min. 6 car.)" required>
+            <button class="btn" type="submit">Enregistrer le compte staff</button>
           </div>
         </form>
 
         <div class="card">
-          <h3 style="margin:0 0 10px;">Comptes panel enregistrés</h3>
+          <h3 style="margin:0 0 10px;">Comptes staff enregistrés</h3>
           <table>
-            <thead><tr><th>Discord ID</th><th>Pseudo</th><th>Accès</th><th>Action</th></tr></thead>
+            <thead><tr><th>Discord ID</th><th>Pseudo</th><th>Action</th></tr></thead>
             <tbody>
               {% for acc in accounts %}
                 <tr>
                   <td><code>{{ acc["discord_user_id"] }}</code></td>
                   <td>{{ acc["username"] }}</td>
-                  <td>{{ acc["role_label"] }}</td>
                   <td>
-                    {% if is_admin %}
-                      <form method="post" action="{{ url_for('action_account_del') }}" style="display:inline;">
-                        <input type="hidden" name="discord_user_id" value="{{ acc['discord_user_id'] }}">
-                        <button class="btn danger" type="submit">Suppr.</button>
-                      </form>
-                    {% else %}
-                      <span style="color:var(--muted);">Admin requis</span>
-                    {% endif %}
+                    <form method="post" action="{{ url_for('action_account_del') }}" style="display:inline;">
+                      <input type="hidden" name="discord_user_id" value="{{ acc['discord_user_id'] }}">
+                      <button class="btn danger" type="submit">Suppr.</button>
+                    </form>
                   </td>
                 </tr>
               {% else %}
-                <tr><td colspan="4" style="color:var(--muted);">Aucun compte</td></tr>
+                <tr><td colspan="3" style="color:var(--muted);">Aucun compte</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -399,20 +444,34 @@ DASHBOARD_HTML = """
       </div>
     </section>
 
-    <!-- LOGS -->
     <section id="tab-logs" class="tab-pane">
       <div class="card">
         <div class="search-row">
           <h3 style="margin:0;">Logs système</h3>
-          <input id="searchLogs" placeholder="Filtrer les logs...">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="searchLogs" placeholder="Filtrer les logs...">
+            <form method="post" action="{{ url_for('action_logs_clear') }}" style="display:inline;">
+              <button class="btn danger" type="submit">Tout supprimer</button>
+            </form>
+          </div>
         </div>
         <table id="tableLogs">
-          <thead><tr><th>Type</th><th>Détail</th><th>Date</th></tr></thead>
+          <thead><tr><th>Type</th><th>Détail</th><th>Date</th><th>Action</th></tr></thead>
           <tbody>
             {% for l in logs %}
-              <tr><td><code>{{ l["kind"] }}</code></td><td>{{ l["detail"] }}</td><td style="color:var(--muted);">{{ l["created_at"] }}</td></tr>
+              <tr>
+                <td><code>{{ l["kind"] }}</code></td>
+                <td>{{ l["detail"] }}</td>
+                <td style="color:var(--muted);">{{ l["created_at"] }}</td>
+                <td>
+                  <form method="post" action="{{ url_for('action_log_del') }}" style="display:inline;">
+                    <input type="hidden" name="log_id" value="{{ l['id'] }}">
+                    <button class="btn danger" type="submit">Suppr.</button>
+                  </form>
+                </td>
+              </tr>
             {% else %}
-              <tr><td colspan="3" style="color:var(--muted);">Aucun log</td></tr>
+              <tr><td colspan="4" style="color:var(--muted);">Aucun log</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -430,19 +489,27 @@ DASHBOARD_HTML = """
       document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
     }));
 
-    function bindFilter(inputId, tableId) {
-      const input = document.getElementById(inputId);
-      const table = document.getElementById(tableId);
-      if (!input || !table) return;
-      input.addEventListener('input', () => {
-        const q = input.value.toLowerCase().trim();
-        table.querySelectorAll('tbody tr').forEach(tr => {
+    const searchLogs = document.getElementById('searchLogs');
+    const tableLogs = document.getElementById('tableLogs');
+    if (searchLogs && tableLogs) {
+      searchLogs.addEventListener('input', () => {
+        const q = searchLogs.value.toLowerCase().trim();
+        tableLogs.querySelectorAll('tbody tr').forEach(tr => {
           tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
         });
       });
     }
-    bindFilter('searchSanctions', 'tableSanctions');
-    bindFilter('searchLogs', 'tableLogs');
+
+    const searchSanctions = document.getElementById('searchSanctions');
+    const tableSanctions = document.getElementById('tableSanctions');
+    if (searchSanctions && tableSanctions) {
+      searchSanctions.addEventListener('input', () => {
+        const q = searchSanctions.value.toLowerCase().trim();
+        tableSanctions.querySelectorAll('tbody tr').forEach(tr => {
+          tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+        });
+      });
+    }
   </script>
 </body>
 </html>
@@ -464,7 +531,7 @@ def _discord_api_json(url: str, *, token: str):
         method="GET",
         headers={
             "Authorization": f"Bot {token}",
-            "User-Agent": "MythicBot-Studio/2.1",
+            "User-Agent": "MythicBot-Studio/3.0",
         },
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
@@ -523,39 +590,11 @@ def _current_user() -> dict | None:
     return u if isinstance(u, dict) and u.get("id") else None
 
 
-def _user_has_access(user: dict | None, user_roles: list[int]) -> bool:
-    if not user:
-        return False
-    role_label = user.get("role_label", "viewer")
-    if role_label in ("admin", "staff"):
-        return True
-    gid = _guild_id()
-    allowed = set(db.get_allowed_roles(gid)) if gid else set()
-    env_special = int(_env("SPECIAL_ROLE_ID", "0") or "0")
-    if env_special:
-        allowed.add(env_special)
-    return any(rid in allowed for rid in user_roles)
-
-
-def _user_is_admin(user: dict | None) -> bool:
-    return bool(user and user.get("role_label") == "admin")
-
-
-def require_access(fn):
+def require_staff(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        user = _current_user()
-        if not _user_has_access(user, session.get("discord_roles", [])):
-            return redirect(url_for("dashboard", msg="Accès refusé : connecte-toi avec un compte staff/admin."))
-        return fn(*args, **kwargs)
-    return wrapper
-
-
-def require_admin(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        if not _user_is_admin(_current_user()):
-            return redirect(url_for("dashboard", msg="Action réservée aux comptes admin."))
+        if not _current_user():
+            return redirect(url_for("dashboard", msg="Connexion staff requise."))
         return fn(*args, **kwargs)
     return wrapper
 
@@ -585,25 +624,21 @@ def login_password():
     session["panel_user"] = {
         "id": uid,
         "username": live_name or str(acc["username"]),
-        "role_label": str(acc["role_label"]),
+        "role_label": "staff",
         "avatar_url": avatar_url,
     }
     session["discord_roles"] = roles
-    db.add_log("PANEL_LOGIN", f"Connexion de {session['panel_user']['username']} ({uid})")
-    return redirect(url_for("dashboard", msg=f"Connecté : {session['panel_user']['username']} ({uid})."))
+    return redirect(url_for("dashboard"))
 
 
 @app.get("/logout")
 def logout():
-    user = _current_user()
-    if user:
-        db.add_log("PANEL_LOGOUT", f"Déconnexion de {user['username']} ({user['id']})")
     session.clear()
-    return redirect(url_for("dashboard", msg="Déconnecté."))
+    return redirect(url_for("dashboard"))
 
 
 @app.post("/action/level")
-@require_access
+@require_staff
 def action_level():
     gid = _guild_id()
     uid_raw = (request.form.get("user_id") or "").strip()
@@ -618,7 +653,7 @@ def action_level():
 
 
 @app.post("/action/reward/add")
-@require_access
+@require_staff
 def action_reward_add():
     gid = _guild_id()
     lvl_raw = (request.form.get("level") or "").strip()
@@ -632,7 +667,7 @@ def action_reward_add():
 
 
 @app.post("/action/reward/del")
-@require_access
+@require_staff
 def action_reward_del():
     gid = _guild_id()
     lvl_raw = (request.form.get("level") or "").strip()
@@ -644,7 +679,7 @@ def action_reward_del():
 
 
 @app.post("/action/roles")
-@require_access
+@require_staff
 def action_roles_multi():
     gid = _guild_id()
     if not gid:
@@ -658,43 +693,70 @@ def action_roles_multi():
 
 
 @app.post("/action/account/save")
-@require_admin
+@require_staff
 def action_account_save():
     uid_raw = (request.form.get("discord_user_id") or "").strip()
     username = (request.form.get("username") or "").strip()
     password = (request.form.get("password") or "").strip()
-    role_label = (request.form.get("role_label") or "staff").strip()
     if not uid_raw.isdigit() or len(password) < 6:
         return redirect(url_for("dashboard", msg="ID Discord invalide ou mot de passe trop court (min. 6)."))
-    db.upsert_panel_account(int(uid_raw), username or uid_raw, password, role_label)
-    admin_user = _current_user()
-    db.add_log("PANEL_ACC_SAVE", f"Compte {uid_raw} ({role_label}) par {admin_user['username']}")
-    return redirect(url_for("dashboard", msg=f"Mot de passe enregistré pour {uid_raw}."))
+    db.upsert_panel_account(int(uid_raw), username or uid_raw, password, "staff")
+    user = _current_user()
+    db.add_log("PANEL_ACC_SAVE", f"Compte staff {uid_raw} par {user['username']}")
+    return redirect(url_for("dashboard", msg=f"Mot de passe staff enregistré pour {uid_raw}."))
 
 
 @app.post("/action/account/del")
-@require_admin
+@require_staff
 def action_account_del():
     uid_raw = (request.form.get("discord_user_id") or "").strip()
     if uid_raw.isdigit():
         db.delete_panel_account(int(uid_raw))
-        admin_user = _current_user()
-        db.add_log("PANEL_ACC_DEL", f"Compte {uid_raw} supprimé par {admin_user['username']}")
-    return redirect(url_for("dashboard", msg="Compte supprimé."))
+        user = _current_user()
+        db.add_log("PANEL_ACC_DEL", f"Compte staff {uid_raw} supprimé par {user['username']}")
+    return redirect(url_for("dashboard", msg="Compte staff supprimé."))
+
+
+@app.post("/action/log/del")
+@require_staff
+def action_log_del():
+    log_raw = (request.form.get("log_id") or "").strip()
+    if log_raw.isdigit():
+        db.delete_log(int(log_raw))
+    return redirect(url_for("dashboard", msg="Log supprimé."))
+
+
+@app.post("/action/logs/clear")
+@require_staff
+def action_logs_clear():
+    db.clear_logs()
+    return redirect(url_for("dashboard", msg="Tous les logs ont été supprimés."))
 
 
 @app.route("/", methods=["GET", "HEAD"])
 @app.route("/dashboard", methods=["GET", "HEAD"])
 def dashboard():
+    gid = _guild_id()
+    user = _current_user()
+    sanctions = db.get_sanctions(limit=50)
+    leaderboard = db.get_leaderboard(gid, limit=25) if gid else []
+
+    if not user:
+        return render_template_string(
+            GUEST_HTML,
+            state=BOT_STATE,
+            sanctions_count=len(sanctions),
+            players_count=len(leaderboard),
+            flash_msg=request.args.get("msg", ""),
+        )
+
     elapsed = int(time.time() - BOT_STATE["started_at"])
     h, rem = divmod(elapsed, 3600)
     m, s = divmod(rem, 60)
     uptime = f"{h}h {m}m {s}s"
 
-    gid = _guild_id()
-    user = _current_user()
     user_roles = session.get("discord_roles", [])
-    if user and gid:
+    if gid:
         roles, live_name, avatar_url = _fetch_member_profile(gid, str(user["id"]))
         user_roles = roles
         session["discord_roles"] = roles
@@ -702,19 +764,18 @@ def dashboard():
             user["username"] = live_name
         if avatar_url:
             user["avatar_url"] = avatar_url
+        user["role_label"] = "staff"
         session["panel_user"] = user
 
     guild_roles = _fetch_guild_roles(gid)
     role_map = {r["id"]: r["name"] for r in guild_roles}
     allowed_roles = db.get_allowed_roles(gid) if gid else []
     rewards = db.get_all_rewards(gid) if gid else []
-    sanctions = db.get_sanctions(limit=50)
-    logs = db.get_recent_logs(limit=50)
-    leaderboard = db.get_leaderboard(gid, limit=25) if gid else []
+    logs = db.get_recent_logs(limit=100)
     accounts = db.list_panel_accounts()
 
     return render_template_string(
-        DASHBOARD_HTML,
+        STAFF_HTML,
         state=BOT_STATE,
         uptime=uptime,
         guild_id=gid,
@@ -723,8 +784,6 @@ def dashboard():
         guild_roles=guild_roles,
         role_map=role_map,
         allowed_roles=allowed_roles,
-        has_access=_user_has_access(user, user_roles),
-        is_admin=_user_is_admin(user),
         rewards=rewards,
         sanctions=sanctions,
         logs=logs,
