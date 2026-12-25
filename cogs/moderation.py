@@ -62,6 +62,27 @@ class ModerationCog(commands.Cog):
         except discord.Forbidden:
             await interaction.response.send_message("Permissions insuffisantes.", ephemeral=True)
 
+    @app_commands.command(name="unban", description="Débannit un utilisateur via son ID Discord")
+    @app_commands.describe(user_id="ID Discord de l'utilisateur banni", raison="Raison du déban")
+    async def unban(self, interaction: discord.Interaction, user_id: str, raison: str = "Unban"):
+        if not interaction.guild or not is_staff_member(interaction.user):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+        if not user_id.strip().isdigit():
+            await interaction.response.send_message("ID Discord invalide.", ephemeral=True)
+            return
+
+        uid = int(user_id.strip())
+        try:
+            user_obj = discord.Object(id=uid)
+            await interaction.guild.unban(user_obj, reason=f"{raison} (par {interaction.user})")
+            db.add_log("UNBAN", f"ID {uid} par {interaction.user} : {raison}")
+            await interaction.response.send_message(f"🔓 Utilisateur `{uid}` débanni ({raison}).")
+        except discord.NotFound:
+            await interaction.response.send_message("Cet utilisateur n'est pas banni sur ce serveur.", ephemeral=True)
+        except discord.Forbidden:
+            await interaction.response.send_message("Permissions insuffisantes pour débannir.", ephemeral=True)
+
     @app_commands.command(name="warn", description="Avertit un membre (auto-mute à 3 et 5)")
     async def warn(self, interaction: discord.Interaction, membre: discord.Member, raison: str):
         if not interaction.guild or not is_staff_member(interaction.user):
@@ -81,7 +102,7 @@ class ModerationCog(commands.Cog):
                 extra = "\n⚠️ Auto-mute impossible (permissions)."
         await interaction.response.send_message(f"⚠️ {membre.mention} averti (**{warns}** warns) : {raison}{extra}")
 
-        @app_commands.command(name="unwarn", description="Retire un avertissement (le dernier ou par ID)")
+    @app_commands.command(name="unwarn", description="Retire un avertissement (le dernier ou par ID)")
     @app_commands.describe(
         membre="Membre concerné",
         sanction_id="ID précis du warn (visible dans /casier). Vide = retire le dernier warn.",
@@ -113,27 +134,6 @@ class ModerationCog(commands.Cog):
         await interaction.response.send_message(
             f"✅ Warn `#{removed_id}` retiré à {membre.mention} (**{remaining}** warn(s) restant(s))."
         )
-
-    @app_commands.command(name="unban", description="Débannit un utilisateur via son ID Discord")
-    @app_commands.describe(user_id="ID Discord de l'utilisateur banni", raison="Raison du déban")
-    async def unban(self, interaction: discord.Interaction, user_id: str, raison: str = "Unban"):
-        if not interaction.guild or not is_staff_member(interaction.user):
-            await interaction.response.send_message("Permission refusée.", ephemeral=True)
-            return
-        if not user_id.strip().isdigit():
-            await interaction.response.send_message("ID Discord invalide.", ephemeral=True)
-            return
-
-        uid = int(user_id.strip())
-        try:
-            user_obj = discord.Object(id=uid)
-            await interaction.guild.unban(user_obj, reason=f"{raison} (par {interaction.user})")
-            db.add_log("UNBAN", f"ID {uid} par {interaction.user} : {raison}")
-            await interaction.response.send_message(f"🔓 Utilisateur `{uid}` débanni ({raison}).")
-        except discord.NotFound:
-            await interaction.response.send_message("Cet utilisateur n'est pas banni sur ce serveur.", ephemeral=True)
-        except discord.Forbidden:
-            await interaction.response.send_message("Permissions insuffisantes pour débannir.", ephemeral=True)
 
     @app_commands.command(name="casier", description="Voir les sanctions d'un membre")
     async def casier(self, interaction: discord.Interaction, membre: discord.Member):
