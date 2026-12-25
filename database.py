@@ -106,6 +106,8 @@ def init_db() -> None:
 
 
 def add_log(kind: str, detail: str) -> None:
+    if kind in ("PANEL_LOGIN", "PANEL_LOGOUT"):
+        return
     with _connect() as conn:
         conn.execute(
             "INSERT INTO logs (kind, detail) VALUES (?, ?)",
@@ -117,9 +119,23 @@ def add_log(kind: str, detail: str) -> None:
 def get_recent_logs(limit: int = 50) -> list[sqlite3.Row]:
     with _connect() as conn:
         return conn.execute(
-            "SELECT kind, detail, created_at FROM logs ORDER BY id DESC LIMIT ?",
+            "SELECT id, kind, detail, created_at FROM logs ORDER BY id DESC LIMIT ?",
             (int(limit),),
         ).fetchall()
+
+
+def delete_log(log_id: int) -> int:
+    with _connect() as conn:
+        cur = conn.execute("DELETE FROM logs WHERE id = ?", (int(log_id),))
+        conn.commit()
+        return cur.rowcount
+
+
+def clear_logs() -> int:
+    with _connect() as conn:
+        cur = conn.execute("DELETE FROM logs")
+        conn.commit()
+        return cur.rowcount
 
 
 def set_level(guild_id: int, user_id: int, level: int) -> None:
@@ -207,15 +223,6 @@ def set_special_role(guild_id: int, role_id: int) -> None:
         conn.commit()
 
 
-def get_special_role(guild_id: int) -> int:
-    with _connect() as conn:
-        row = conn.execute(
-            "SELECT special_role_id FROM guild_config WHERE guild_id = ?",
-            (int(guild_id),),
-        ).fetchone()
-        return int(row["special_role_id"]) if row else 0
-
-
 def set_allowed_roles(guild_id: int, role_ids: list[int]) -> None:
     clean_ids = sorted({int(r) for r in role_ids if int(r) > 0})
     with _connect() as conn:
@@ -253,22 +260,21 @@ def upsert_panel_account(
     password: str,
     role_label: str = "staff",
 ) -> None:
-    clean_role = role_label if role_label in ("admin", "staff", "viewer") else "staff"
     salt = secrets.token_hex(16)
     pw_hash = _hash_panel_password(password, salt)
     with _connect() as conn:
         conn.execute(
             """
             INSERT INTO panel_accounts (discord_user_id, username, role_label, salt, password_hash, active)
-            VALUES (?, ?, ?, ?, ?, 1)
+            VALUES (?, ?, 'staff', ?, ?, 1)
             ON CONFLICT(discord_user_id) DO UPDATE SET
                 username = excluded.username,
-                role_label = excluded.role_label,
+                role_label = 'staff',
                 salt = excluded.salt,
                 password_hash = excluded.password_hash,
                 active = 1
             """,
-            (int(discord_user_id), (username or str(discord_user_id))[:80], clean_role, salt, pw_hash),
+            (int(discord_user_id), (username or str(discord_user_id))[:80], salt, pw_hash),
         )
         conn.commit()
 
