@@ -7,7 +7,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 import database as db
-from keep_alive import start_keep_alive
+from keep_alive import set_bot_status, start_keep_alive
 
 load_dotenv()
 
@@ -30,7 +30,7 @@ class MythicBot(commands.Bot):
             ext = f"cogs.{file.stem}"
             try:
                 await self.load_extension(ext)
-                print(f"[COG] Charge : {ext}")
+                print(f"[COG] Chargé : {ext}")
             except Exception as exc:
                 print(f"[COG] ERREUR {ext} : {exc}")
                 db.add_log("COG_ERROR", f"{ext} : {exc}")
@@ -43,16 +43,26 @@ class MythicBot(commands.Bot):
             await self.tree.sync()
 
     async def on_ready(self):
-        print(f"MythicBot connecte : {self.user} (ID: {self.user.id})")
+        set_bot_status(
+            online=True,
+            bot_name=str(self.user),
+            bot_id=self.user.id if self.user else None,
+            guilds=len(self.guilds),
+        )
+        db.add_log("BOT_ONLINE", f"Connecté sur {len(self.guilds)} serveur(s)")
+        print(f"MythicBot connecté : {self.user}")
 
 
 async def main():
     if not TOKEN:
-        raise RuntimeError("DISCORD_TOKEN manquante dans les variables d'environnement.")
+        raise RuntimeError("DISCORD_TOKEN manquante.")
     db.init_db()
     start_keep_alive()
     bot = MythicBot()
-    await bot.start(TOKEN)
+    try:
+        await bot.start(TOKEN)
+    finally:
+        set_bot_status(online=False)
 
 
 if __name__ == "__main__":
