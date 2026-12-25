@@ -1,9 +1,9 @@
-code = '''import json
+import json
 import os
 import threading
 import time
 import urllib.request
-from functools import wraps
+
 
 from flask import Flask, redirect, render_template_string, request, session, url_for
 
