@@ -138,18 +138,62 @@ def clear_logs() -> int:
         return cur.rowcount
 
 
-def set_level(guild_id: int, user_id: int, level: int) -> None:
+def _xp_for_level(level: int) -> int:
+    return max(0, int(level)) * 100
+
+
+def get_level(guild_id: int, user_id: int) -> tuple[int, int]:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT xp, level FROM levels WHERE guild_id = ? AND user_id = ?",
+            (int(guild_id), int(user_id)),
+        ).fetchone()
+        if not row:
+            return 0, 0
+        return int(row["xp"]), int(row["level"])
+
+
+def set_level(guild_id: int, user_id: int, level: int) -> tuple[int, int]:
     lvl = max(0, int(level))
+    xp = _xp_for_level(lvl)
     with _connect() as conn:
         conn.execute(
             """
             INSERT INTO levels (guild_id, user_id, xp, level)
-            VALUES (?, ?, 0, ?)
-            ON CONFLICT(guild_id, user_id) DO UPDATE SET level = excluded.level
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                level = excluded.level,
+                xp = excluded.xp
             """,
-            (int(guild_id), int(user_id), lvl),
+            (int(guild_id), int(user_id), xp, lvl),
         )
         conn.commit()
+    return xp, lvl
+
+
+def add_xp(guild_id: int, user_id: int, amount: int) -> tuple[int, int, bool]:
+    gain = max(0, int(amount))
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT xp, level FROM levels WHERE guild_id = ? AND user_id = ?",
+            (int(guild_id), int(user_id)),
+        ).fetchone()
+        old_xp = int(row["xp"]) if row else 0
+        old_lvl = int(row["level"]) if row else 0
+        new_xp = old_xp + gain
+        new_lvl = new_xp // 100
+        conn.execute(
+            """
+            INSERT INTO levels (guild_id, user_id, xp, level)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                xp = excluded.xp,
+                level = excluded.level
+            """,
+            (int(guild_id), int(user_id), new_xp, new_lvl),
+        )
+        conn.commit()
+    return new_xp, new_lvl, new_lvl > old_lvl
 
 
 def get_leaderboard(guild_id: int, limit: int = 25) -> list[sqlite3.Row]:
@@ -197,17 +241,86 @@ def get_all_rewards(guild_id: int) -> list[sqlite3.Row]:
         ).fetchall()
 
 
-def get_sanctions(limit: int = 50) -> list[sqlite3.Row]:
+def get_rewards_up_to(guild_id: int, level: int) -> list[sqlite3.Row]:
     with _connect() as conn:
         return conn.execute(
             """
-            SELECT id, guild_id, user_id, moderator_id, kind, duration, reason, created_at
-            FROM sanctions
-            ORDER BY id DESC
-            LIMIT ?
+            SELECT level, role_id
+            FROM level_rewards
+            WHERE guild_id = ? AND level <= ?
+            ORDER BY level ASC
             """,
-            (int(limit),),
+            (int(guild_id), int(level)),
         ).fetchall()
+
+
+def add_sanction(
+    guild_id: int,
+    user_id: int,
+    kind: str,
+    moderator_id: int,
+    reason: str,
+    duration: str | None = None,
+) -> int:
+    with _connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO sanctions (guild_id, user_id, moderator_id, kind, duration, reason)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(guild_id),
+                int(user_id),
+                int(moderator_id or 0),
+                str(kind)[:32],
+                duration,
+                str(reason)[:400],
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def count_warns(guild_id: int, user_id: int) -> int:
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS cnt
+            FROM sanctions
+            WHERE guild_id = ? AND user_id = ? AND kind = 'warn'
+            """,
+            (int(guild_id), int(user_id)),
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+
+def get_sanctions(
+    guild_id: int | None = None,
+    user_id: int | None = None,
+    limit: int = 50,
+) -> list[sqlite3.Row]:
+    query = """
+        SELECT id, guild_id, user_id, moderator_id, kind, duration, reason, created_at
+        FROM sanctions
+    """
+    clauses: list[str] = []
+    params: list[object] = []
+
+    if guild_id is not None:
+        clauses.append("guild_id = ?")
+        params.append(int(guild_id))
+    if user_id is not None:
+        clauses.append("user_id = ?")
+        params.append(int(user_id))
+
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
+
+    query += " ORDER BY id DESC LIMIT ?"
+    params.append(int(limit))
+
+    with _connect() as conn:
+        return conn.execute(query, params).fetchall()
 
 
 def set_special_role(guild_id: int, role_id: int) -> None:
@@ -290,6 +403,7 @@ def verify_panel_password(password: str) -> sqlite3.Row | None:
             if hmac.compare_digest(expected, str(row["password_hash"])):
                 return row
     return None
+
 
 def verify_account_password(discord_user_id: int, password: str) -> sqlite3.Row | None:
     secret = (password or "").strip()
