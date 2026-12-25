@@ -81,6 +81,60 @@ class ModerationCog(commands.Cog):
                 extra = "\n⚠️ Auto-mute impossible (permissions)."
         await interaction.response.send_message(f"⚠️ {membre.mention} averti (**{warns}** warns) : {raison}{extra}")
 
+        @app_commands.command(name="unwarn", description="Retire un avertissement (le dernier ou par ID)")
+    @app_commands.describe(
+        membre="Membre concerné",
+        sanction_id="ID précis du warn (visible dans /casier). Vide = retire le dernier warn.",
+    )
+    async def unwarn(
+        self,
+        interaction: discord.Interaction,
+        membre: discord.Member,
+        sanction_id: int | None = None,
+    ):
+        if not interaction.guild or not is_staff_member(interaction.user):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+
+        if sanction_id is not None:
+            deleted = db.delete_sanction(sanction_id)
+            if not deleted:
+                await interaction.response.send_message(f"Sanction `#{sanction_id}` introuvable.", ephemeral=True)
+                return
+            removed_id = sanction_id
+        else:
+            removed_id = db.remove_last_warn(interaction.guild.id, membre.id)
+            if removed_id is None:
+                await interaction.response.send_message(f"{membre.mention} n'a aucun warn à retirer.", ephemeral=True)
+                return
+
+        remaining = db.count_warns(interaction.guild.id, membre.id)
+        db.add_log("UNWARN", f"{membre} (warn #{removed_id} retiré, reste {remaining}) par {interaction.user}")
+        await interaction.response.send_message(
+            f"✅ Warn `#{removed_id}` retiré à {membre.mention} (**{remaining}** warn(s) restant(s))."
+        )
+
+    @app_commands.command(name="unban", description="Débannit un utilisateur via son ID Discord")
+    @app_commands.describe(user_id="ID Discord de l'utilisateur banni", raison="Raison du déban")
+    async def unban(self, interaction: discord.Interaction, user_id: str, raison: str = "Unban"):
+        if not interaction.guild or not is_staff_member(interaction.user):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+        if not user_id.strip().isdigit():
+            await interaction.response.send_message("ID Discord invalide.", ephemeral=True)
+            return
+
+        uid = int(user_id.strip())
+        try:
+            user_obj = discord.Object(id=uid)
+            await interaction.guild.unban(user_obj, reason=f"{raison} (par {interaction.user})")
+            db.add_log("UNBAN", f"ID {uid} par {interaction.user} : {raison}")
+            await interaction.response.send_message(f"🔓 Utilisateur `{uid}` débanni ({raison}).")
+        except discord.NotFound:
+            await interaction.response.send_message("Cet utilisateur n'est pas banni sur ce serveur.", ephemeral=True)
+        except discord.Forbidden:
+            await interaction.response.send_message("Permissions insuffisantes pour débannir.", ephemeral=True)
+
     @app_commands.command(name="casier", description="Voir les sanctions d'un membre")
     async def casier(self, interaction: discord.Interaction, membre: discord.Member):
         if not interaction.guild or not is_staff_member(interaction.user):
