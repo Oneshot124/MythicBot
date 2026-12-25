@@ -292,7 +292,31 @@ def count_warns(guild_id: int, user_id: int) -> int:
             (int(guild_id), int(user_id)),
         ).fetchone()
         return int(row["cnt"]) if row else 0
+        
+def remove_last_warn(guild_id: int, user_id: int) -> int | None:
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT id FROM sanctions
+            WHERE guild_id = ? AND user_id = ? AND kind = 'warn'
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (int(guild_id), int(user_id)),
+        ).fetchone()
+        if not row:
+            return None
+        warn_id = int(row["id"])
+        conn.execute("DELETE FROM sanctions WHERE id = ?", (warn_id,))
+        conn.commit()
+        return warn_id
 
+
+def delete_sanction(sanction_id: int) -> int:
+    with _connect() as conn:
+        cur = conn.execute("DELETE FROM sanctions WHERE id = ?", (int(sanction_id),))
+        conn.commit()
+        return cur.rowcount
 
 def get_sanctions(
     guild_id: int | None = None,
