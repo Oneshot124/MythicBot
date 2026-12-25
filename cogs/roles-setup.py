@@ -48,20 +48,78 @@ async def _resolve_targets(
     return targets
 
 
+class AllowedRolesSelectView(discord.ui.View):
+    def __init__(self, author_id: int, guild_id: int, initial_role_ids: list[int]):
+        super().__init__(timeout=120)
+        self.author_id = author_id
+        self.guild_id = guild_id
+        self.selected_ids: list[int] = list(initial_role_ids)
+
+        select = discord.ui.RoleSelect(
+            placeholder="Choisis les rôles autorisés (1 à 10)...",
+            min_values=1,
+            max_values=10,
+        )
+        select.callback = self._on_select
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("Seul l'auteur peut modifier cette liste.", ephemeral=True)
+            return
+        self.selected_ids = [r.id for r in interaction.data.get("values", []) and []]
+        # discord.py expose les rôles sélectionnés via view.children[0].values
+        select = self.children[0]
+        if isinstance(select, discord.ui.RoleSelect):
+            self.selected_ids = [r.id for r in select.values]
+
+        db.set_allowed_roles(self.guild_id, self.selected_ids)
+        if self.selected_ids:
+            db.set_special_role(self.guild_id, self.selected_ids[0])
+        db.add_log("SETROLE", f"Rôles autorisés -> {self.selected_ids} par {interaction.user}")
+
+        mentions = ", ".join(f"<@&{rid}>" for rid in self.selected_ids)
+        await interaction.response.edit_message(
+            content=f"✅ Rôles autorisés mis à jour : {mentions}",
+            view=self,
+        )
+
+    @discord.ui.button(label="Vider la liste", style=discord.ButtonStyle.danger, row=1)
+    async def clear_roles(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("Seul l'auteur peut modifier cette liste.", ephemeral=True)
+            return
+        db.set_allowed_roles(self.guild_id, [])
+        db.set_special_role(self.guild_id, 0)
+        db.add_log("SETROLE_CLEAR", f"Liste vidée par {interaction.user}")
+        for item in self.children:
+            item.disabled = True
+        await interaction.response.edit_message(
+            content="🧹 Liste des rôles personnalisés vidée (admins/staff par défaut actifs).",
+            view=self,
+        )
+
+
 class RolesSetupCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
     role_group = app_commands.Group(name="role", description="Gestion groupée des rôles (rôle spécial requis)")
 
-    @app_commands.command(name="setuprole", description="Définit le rôle spécial (rôle spécial requis)")
-    async def setuprole(self, interaction: discord.Interaction, role: discord.Role):
+    @app_commands.command(name="setrole", description="Sélectionne les rôles autorisés à utiliser les commandes")
+    async def setrole(self, interaction: discord.Interaction):
         if not interaction.guild or not is_special_role(interaction.user):
-            await interaction.response.send_message("Réservé au rôle spécial.", ephemeral=True)
+            await interaction.response.send_message("Réservé au rôle spécial / administrateurs.", ephemeral=True)
             return
-        db.set_special_role(interaction.guild.id, role.id)
-        db.add_log("SETUProle", f"{role.name} ({role.id}) par {interaction.user}")
-        await interaction.response.send_message(f"✅ Rôle spécial défini sur {role.mention}.", ephemeral=True)
+
+        current_ids = db.get_allowed_roles(interaction.guild.id)
+        current_txt = ", ".join(f"<@&{rid}>" for rid in current_ids) if current_ids else "Aucun (admins/staff)"
+        view = AllowedRolesSelectView(interaction.user.id, interaction.guild.id, current_ids)
+        await interaction.response.send_message(
+            f"Sélectionne dans la liste les rôles qui peuvent utiliser les commandes :\nActuels : {current_txt}",
+            view=view,
+            ephemeral=True,
+        )
 
     @role_group.command(name="set", description="Ajoute un rôle à plusieurs membres ou à tout le serveur")
     @app_commands.describe(
@@ -93,77 +151,6 @@ class RolesSetupCog(commands.Cog):
     ):
         await self._apply_role(interaction, role, membres, tous, add=False)
 
-    async def _apply_role(
-        self,
-        interaction: discord.Interaction,
-        role: discord.Role,
-        raw_members: str | None,
-        all_members: bool,
-        *,
-        add: bool,
-    ):
-        guild = interaction.guild
-        if not guild or not is_special_role(interaction.user):
-            await interaction.response.send_message("Réservé au rôle spécial.", ephemeral=True)
-            return
-
-        bot_member = guild.me
-        if not bot_member or role >= bot_member.top_role or role.managed:
-            await interaction.response.send_message(
-                "Impossible de modifier ce rôle (vérifie la hiérarchie du rôle du bot).",
-                ephemeral=True,
-            )
-            return
-
-        if not all_members and not _parse_member_ids(raw_members):
-            await interaction.response.send_message(
-                "Indique au moins un membre (`membres`) ou active `tous: True`.",
-                ephemeral=True,
-            )
-            return
-
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        targets = await _resolve_targets(guild, raw_members, all_members)
-        if not targets:
-            await interaction.followup.send("Aucun membre valide trouvé.", ephemeral=True)
-            return
-
-        action = "ajout" if add else "retrait"
-        reason = f"/role {'set' if add else 'retire'} par {interaction.user}"
-        ok = 0
-        skipped = 0
-        errors = 0
-
-        for member in targets:
-            has_role = role in member.roles
-            if add and has_role:
-                skipped += 1
-                continue
-            if not add and not has_role:
-                skipped += 1
-                continue
-            try:
-                if add:
-                    await member.add_roles(role, reason=reason)
-                else:
-                    await member.remove_roles(role, reason=reason)
-                ok += 1
-            except discord.Forbidden:
-                errors += 1
-            except discord.HTTPException:
-                errors += 1
-            if len(targets) > 15:
-                await asyncio.sleep(0.25)
-
-        log_kind = "ROLE_SET" if add else "ROLE_REMOVE"
-        db.add_log(
-            log_kind,
-            f"{action} {role.name} ({role.id}) -> ok={ok}, ignorés={skipped}, erreurs={errors} par {interaction.user}",
-        )
-        await interaction.followup.send(
-            f"✅ **{action.capitalize()}** de {role.mention} terminé : **{ok}** mis à jour, **{skipped}** ignorés, **{errors}** erreurs.",
-            ephemeral=True,
-        )
     @role_group.command(name="remplace", description="Remplace un ancien rôle par un nouveau rôle")
     @app_commands.describe(
         ancien_role="Rôle à retirer",
@@ -221,16 +208,12 @@ class RolesSetupCog(commands.Cog):
         errors = 0
 
         for member in targets:
-            has_old = ancien_role in member.roles
-            has_new = nouveau_role in member.roles
-            if not has_old:
+            if ancien_role not in member.roles:
                 skipped += 1
                 continue
             try:
-                if has_new:
-                    await member.remove_roles(ancien_role, reason=reason)
-                else:
-                    await member.remove_roles(ancien_role, reason=reason)
+                await member.remove_roles(ancien_role, reason=reason)
+                if nouveau_role not in member.roles:
                     await member.add_roles(nouveau_role, reason=reason)
                 ok += 1
             except (discord.Forbidden, discord.HTTPException):
@@ -244,7 +227,73 @@ class RolesSetupCog(commands.Cog):
         )
         await interaction.followup.send(
             f"✅ Remplacement {ancien_role.mention} → {nouveau_role.mention} terminé : "
-            f"**{ok}** mis à jour, **{skipped}** ignorés (n'avaient pas l'ancien rôle), **{errors}** erreurs.",
+            f"**{ok}** mis à jour, **{skipped}** ignorés, **{errors}** erreurs.",
+            ephemeral=True,
+        )
+
+    async def _apply_role(
+        self,
+        interaction: discord.Interaction,
+        role: discord.Role,
+        raw_members: str | None,
+        all_members: bool,
+        *,
+        add: bool,
+    ):
+        guild = interaction.guild
+        if not guild or not is_special_role(interaction.user):
+            await interaction.response.send_message("Réservé au rôle spécial.", ephemeral=True)
+            return
+
+        bot_member = guild.me
+        if not bot_member or role >= bot_member.top_role or role.managed:
+            await interaction.response.send_message(
+                "Impossible de modifier ce rôle (vérifie la hiérarchie du rôle du bot).",
+                ephemeral=True,
+            )
+            return
+
+        if not all_members and not _parse_member_ids(raw_members):
+            await interaction.response.send_message(
+                "Indique au moins un membre (`membres`) ou active `tous: True`.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        targets = await _resolve_targets(guild, raw_members, all_members)
+        if not targets:
+            await interaction.followup.send("Aucun membre valide trouvé.", ephemeral=True)
+            return
+
+        action = "ajout" if add else "retrait"
+        reason = f"/role {'set' if add else 'retire'} par {interaction.user}"
+        ok = 0
+        skipped = 0
+        errors = 0
+
+        for member in targets:
+            has_role = role in member.roles
+            if (add and has_role) or (not add and not has_role):
+                skipped += 1
+                continue
+            try:
+                if add:
+                    await member.add_roles(role, reason=reason)
+                else:
+                    await member.remove_roles(role, reason=reason)
+                ok += 1
+            except (discord.Forbidden, discord.HTTPException):
+                errors += 1
+            if len(targets) > 15:
+                await asyncio.sleep(0.25)
+
+        db.add_log(
+            "ROLE_SET" if add else "ROLE_REMOVE",
+            f"{action} {role.name} ({role.id}) -> ok={ok}, ignorés={skipped}, erreurs={errors} par {interaction.user}",
+        )
+        await interaction.followup.send(
+            f"✅ **{action.capitalize()}** de {role.mention} terminé : **{ok}** mis à jour, **{skipped}** ignorés, **{errors}** erreurs.",
             ephemeral=True,
         )
 
