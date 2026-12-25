@@ -1,6 +1,4 @@
-import os
-
-code = r'''import json
+import json
 import os
 import threading
 import time
@@ -894,19 +892,3 @@ def _run():
 def start_keep_alive():
     t = threading.Thread(target=_run, daemon=True)
     t.start()
-'''
-
-filename = "keep_alive-v2.py"
-with open(filename, "w", encoding="utf-8") as f:
-    f.write(code.lstrip())
-
-# Vérifications strictes
-with open(filename, "r", encoding="utf-8") as f:
-    content = f.read()
-
-assert "\\x27" not in content, "Erreur : séquence \\x27 détectée !"
-assert "import os" in content, "Erreur : import os manquant !"
-compile(content, filename, "exec")
-
-print(f"OK: {filename} ({os.path.getsize(filename)} octets) — compilation réussie, aucune erreur.")
-
