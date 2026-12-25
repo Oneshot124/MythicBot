@@ -605,6 +605,22 @@ def _discord_api_json(url: str, *, token: str):
     with urllib.request.urlopen(req, timeout=10) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
+def _discord_api_request(method: str, url: str, *, token: str, payload: dict | None = None) -> tuple[bool, str]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "Authorization": f"Bot {token}",
+        "User-Agent": "MythicBot-Studio/3.1",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return 200 <= resp.status < 300, ""
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}"
+    except Exception as e:
+        return False, str(e)
 
 def _fetch_guild_roles(guild_id: int) -> list[dict]:
     token = _env("DISCORD_TOKEN")
