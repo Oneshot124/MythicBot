@@ -248,6 +248,29 @@ def get_sanctions(guild_id: int | None = None, user_id: int | None = None, limit
             "SELECT * FROM sanctions ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
+def set_allowed_roles(guild_id: int, role_ids: list[int]):
+    clean_ids = sorted({int(rid) for rid in role_ids if int(rid) > 0})
+    with _connect() as conn:
+        conn.execute("DELETE FROM command_allowed_roles WHERE guild_id = ?", (guild_id,))
+        for rid in clean_ids:
+            conn.execute(
+                "INSERT INTO command_allowed_roles (guild_id, role_id) VALUES (?, ?)",
+                (guild_id, rid),
+            )
+        conn.commit()
+
+
+def get_allowed_roles(guild_id: int) -> list[int]:
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT role_id FROM command_allowed_roles WHERE guild_id = ? ORDER BY role_id ASC",
+            (guild_id,),
+        ).fetchall()
+        role_ids = [int(r["role_id"]) for r in rows]
+        if role_ids:
+            return role_ids
+        legacy = get_special_role(guild_id)
+        return [legacy] if legacy else []
 
 
 def count_warns(guild_id: int, user_id: int) -> int:
