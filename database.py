@@ -291,6 +291,22 @@ def verify_panel_password(password: str) -> sqlite3.Row | None:
                 return row
     return None
 
+def verify_account_password(discord_user_id: int, password: str) -> sqlite3.Row | None:
+    secret = (password or "").strip()
+    if not secret:
+        return None
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM panel_accounts WHERE discord_user_id = ? AND active = 1",
+            (int(discord_user_id),),
+        ).fetchone()
+        if not row:
+            return None
+        expected = _hash_panel_password(secret, str(row["salt"]))
+        if hmac.compare_digest(expected, str(row["password_hash"])):
+            return row
+    return None
+
 
 def list_panel_accounts() -> list[sqlite3.Row]:
     with _connect() as conn:
