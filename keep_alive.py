@@ -1,9 +1,11 @@
-import json
+import os
+
+code = r'''import json
 import os
 import threading
 import time
 import urllib.request
-
+from functools import wraps
 
 from flask import Flask, redirect, render_template_string, request, session, url_for
 
@@ -722,7 +724,7 @@ def action_password_change():
         return redirect(url_for("dashboard", msg="La confirmation ne correspond pas."))
 
     db.upsert_panel_account(uid, str(user["username"]), new_pw, "staff")
-    db.add_log("PANEL_PW", f"Mot de passe modifié par {user[\x27username\x27]} ({uid})")
+    db.add_log("PANEL_PW", f"Mot de passe modifié par {user['username']} ({uid})")
     return redirect(url_for("dashboard", msg="Ton mot de passe staff a bien été mis à jour."))
 
 
@@ -737,7 +739,7 @@ def action_level():
     lvl = max(0, min(500, int(lvl_raw)))
     db.set_level(gid, int(uid_raw), lvl)
     user = _current_user()
-    db.add_log("WEB_LVL", f"Niveau {lvl} -> {uid_raw} par {user[\x27username\x27]}")
+    db.add_log("WEB_LVL", f"Niveau {lvl} -> {uid_raw} par {user['username']}")
     return redirect(url_for("dashboard", msg=f"Niveau {lvl} appliqué à {uid_raw}."))
 
 
@@ -751,7 +753,7 @@ def action_reward_add():
         return redirect(url_for("dashboard", msg="Récompense invalide."))
     db.set_level_reward(gid, int(lvl_raw), int(role_raw))
     user = _current_user()
-    db.add_log("WEB_REWARD", f"Niv {lvl_raw} -> rôle {role_raw} par {user[\x27username\x27]}")
+    db.add_log("WEB_REWARD", f"Niv {lvl_raw} -> rôle {role_raw} par {user['username']}")
     return redirect(url_for("dashboard", msg="Récompense enregistrée."))
 
 
@@ -763,7 +765,7 @@ def action_reward_del():
     if gid and lvl_raw.isdigit():
         db.delete_level_reward(gid, int(lvl_raw))
         user = _current_user()
-        db.add_log("WEB_REWARD_DEL", f"Niv {lvl_raw} supprimé par {user[\x27username\x27]}")
+        db.add_log("WEB_REWARD_DEL", f"Niv {lvl_raw} supprimé par {user['username']}")
     return redirect(url_for("dashboard", msg="Récompense retirée."))
 
 
@@ -777,7 +779,7 @@ def action_roles_multi():
     db.set_allowed_roles(gid, ids)
     db.set_special_role(gid, ids[0] if ids else 0)
     user = _current_user()
-    db.add_log("WEB_ROLES", f"Rôles autorisés -> {ids} par {user[\x27username\x27]}")
+    db.add_log("WEB_ROLES", f"Rôles autorisés -> {ids} par {user['username']}")
     return redirect(url_for("dashboard", msg=f"{len(ids)} rôle(s) autorisé(s) enregistré(s)."))
 
 
@@ -791,7 +793,7 @@ def action_account_save():
         return redirect(url_for("dashboard", msg="ID Discord invalide ou mot de passe trop court (min. 6)."))
     db.upsert_panel_account(int(uid_raw), username or uid_raw, password, "staff")
     user = _current_user()
-    db.add_log("PANEL_ACC_SAVE", f"Compte staff {uid_raw} par {user[\x27username\x27]}")
+    db.add_log("PANEL_ACC_SAVE", f"Compte staff {uid_raw} par {user['username']}")
     return redirect(url_for("dashboard", msg=f"Mot de passe staff enregistré pour {uid_raw}."))
 
 
@@ -802,7 +804,7 @@ def action_account_del():
     if uid_raw.isdigit():
         db.delete_panel_account(int(uid_raw))
         user = _current_user()
-        db.add_log("PANEL_ACC_DEL", f"Compte staff {uid_raw} supprimé par {user[\x27username\x27]}")
+        db.add_log("PANEL_ACC_DEL", f"Compte staff {uid_raw} supprimé par {user['username']}")
     return redirect(url_for("dashboard", msg="Compte staff supprimé."))
 
 
@@ -894,10 +896,17 @@ def start_keep_alive():
     t.start()
 '''
 
-filename = "keep_alive.py"
+filename = "keep_alive-v2.py"
 with open(filename, "w", encoding="utf-8") as f:
     f.write(code.lstrip())
 
-compile(code.lstrip(), filename, "exec")
-print("OK:", filename, os.path.getsize(filename))
+# Vérifications strictes
+with open(filename, "r", encoding="utf-8") as f:
+    content = f.read()
+
+assert "\\x27" not in content, "Erreur : séquence \\x27 détectée !"
+assert "import os" in content, "Erreur : import os manquant !"
+compile(content, filename, "exec")
+
+print(f"OK: {filename} ({os.path.getsize(filename)} octets) — compilation réussie, aucune erreur.")
 
