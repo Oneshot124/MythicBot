@@ -1,10 +1,7 @@
 import json
 import os
-import secrets
 import threading
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
 from functools import wraps
 
@@ -44,9 +41,8 @@ DASHBOARD_HTML = """
       --muted: #94a3b8;
       --accent: #6366f1;
       --accent-2: #22d3ee;
-      --ok: #10b981;
-      --warn: #f59e0b;
-      --bad: #ef4444;
+      --warn: #b45309;
+      --bad: #b91c1c;
     }
     * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
     body {
@@ -62,8 +58,8 @@ DASHBOARD_HTML = """
     .app { max-width: 1240px; margin: 0 auto; }
     .topbar {
       display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
-      background: rgba(18,24,38,.88); backdrop-filter: blur(10px);
-      border: 1px solid var(--line); border-radius: 16px; padding: 16px 20px; margin-bottom: 18px;
+      background: rgba(18,24,38,.9); border: 1px solid var(--line); border-radius: 16px;
+      padding: 16px 20px; margin-bottom: 18px;
     }
     .brand { display: flex; align-items: center; gap: 14px; }
     .brand-mark {
@@ -81,14 +77,17 @@ DASHBOARD_HTML = """
       border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px 5px 6px; font-size: 13px;
     }
     .user-chip img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+    .login-box {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       border: 0; border-radius: 10px; padding: 9px 14px; font-weight: 600; font-size: 13px;
       cursor: pointer; text-decoration: none; color: #fff; background: var(--accent);
     }
     .btn.ghost { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); }
-    .btn.warn { background: #b45309; }
-    .btn.danger { background: #b91c1c; }
+    .btn.warn { background: var(--warn); }
+    .btn.danger { background: var(--bad); }
     .flash {
       background: rgba(99,102,241,.16); border: 1px solid rgba(99,102,241,.5);
       border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; font-size: 14px;
@@ -147,14 +146,17 @@ DASHBOARD_HTML = """
         {% if user %}
           <div class="user-chip">
             {% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="avatar">{% endif %}
-            <span><strong>{{ user.username }}</strong></span>
+            <span><strong>{{ user.username }}</strong> <code>{{ user.id }}</code></span>
             <span style="color:{{ '#6ee7b7' if has_access else '#fca5a5' }};font-weight:700;">
-              {{ "STAFF" if has_access else "MEMBRE" }}
+              {{ user.role_label|upper }}
             </span>
           </div>
           <a class="btn ghost" href="{{ url_for('logout') }}">Déconnexion</a>
         {% else %}
-          <a class="btn" href="{{ url_for('login') }}">Se connecter avec Discord</a>
+          <form class="login-box" method="post" action="{{ url_for('login_password') }}">
+            <input type="password" name="password" placeholder="Mot de passe Discord perso" required autocomplete="current-password">
+            <button class="btn" type="submit">Connexion</button>
+          </form>
         {% endif %}
       </div>
     </header>
@@ -177,11 +179,11 @@ DASHBOARD_HTML = """
         <div class="card"><div class="kpi-label">Serveurs</div><div class="kpi-val">{{ state.guilds }}</div></div>
         <div class="card"><div class="kpi-label">Sanctions</div><div class="kpi-val">{{ sanctions|length }}</div></div>
         <div class="card"><div class="kpi-label">Joueurs classés</div><div class="kpi-val">{{ leaderboard|length }}</div></div>
-        <div class="card"><div class="kpi-label">Rôles autorisés</div><div class="kpi-val">{{ allowed_roles|length }}</div></div>
+        <div class="card"><div class="kpi-label">Comptes panel</div><div class="kpi-val">{{ accounts|length }}</div></div>
       </div>
 
       <div class="card" style="margin-bottom:16px;">
-        <div style="font-weight:700;margin-bottom:8px;">Tes rôles détectés sur le serveur</div>
+        <div style="font-weight:700;margin-bottom:8px;">Rôles détectés sur le serveur pour l'utilisateur connecté</div>
         {% if user and guild_roles %}
           {% for r in guild_roles if r.id in user_roles %}
             <span class="role-badge">
@@ -189,10 +191,10 @@ DASHBOARD_HTML = """
               {{ r.name }} <code>{{ r.id }}</code>
             </span>
           {% else %}
-            <span style="color:var(--muted);font-size:13px;">Aucun rôle détecté (vérifie `GUILD_ID` et que le membre est sur le serveur).</span>
+            <span style="color:var(--muted);font-size:13px;">Aucun rôle détecté sur le serveur (ou accès via compte panel).</span>
           {% endfor %}
         {% else %}
-          <span style="color:var(--muted);font-size:13px;">Connecte-toi avec Discord pour afficher tes rôles.</span>
+          <span style="color:var(--muted);font-size:13px;">Connecte-toi avec ton mot de passe personnel pour t'identifier.</span>
         {% endif %}
       </div>
 
@@ -325,11 +327,11 @@ DASHBOARD_HTML = """
 
     <!-- ROLES & ACCESS -->
     <section id="tab-roles" class="tab-pane">
-      <form class="card" method="post" action="{{ url_for('action_roles_multi') }}">
+      <form class="card" method="post" action="{{ url_for('action_roles_multi') }}" style="margin-bottom:16px;">
         <div class="search-row">
           <div>
-            <h3 style="margin:0;">Rôles autorisés (accès panel & commandes)</h3>
-            <div style="color:var(--muted);font-size:12px;">Coche les rôles du serveur qui ont l'accès staff/spécial.</div>
+            <h3 style="margin:0;">Rôles autorisés (commandes & accès)</h3>
+            <div style="color:var(--muted);font-size:12px;">Coche les rôles Discord considérés comme staff/spécial.</div>
           </div>
           <button class="btn warn" type="submit" {% if not has_access %}disabled{% endif %}>Enregistrer la sélection</button>
         </div>
@@ -347,9 +349,54 @@ DASHBOARD_HTML = """
             {% endfor %}
           </div>
         {% else %}
-          <div style="color:var(--muted);font-size:13px;">Impossible de charger la liste des rôles (vérifie `DISCORD_TOKEN` et `GUILD_ID`).</div>
+          <div style="color:var(--muted);font-size:13px;">Impossible de charger la liste des rôles (`DISCORD_TOKEN` / `GUILD_ID`).</div>
         {% endif %}
       </form>
+
+      <div class="grid-2">
+        <form class="card" method="post" action="{{ url_for('action_account_save') }}">
+          <h3 style="margin:0 0 10px;">Créer / modifier un mot de passe Discord</h3>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <input name="discord_user_id" placeholder="ID Discord (ex: 123456789012345678)" required {% if not is_admin %}disabled{% endif %}>
+            <input name="username" placeholder="Pseudo Discord" required {% if not is_admin %}disabled{% endif %}>
+            <input name="password" type="password" placeholder="Mot de passe unique (min. 6 car.)" required {% if not is_admin %}disabled{% endif %}>
+            <select name="role_label" {% if not is_admin %}disabled{% endif %}>
+              <option value="staff">staff</option>
+              <option value="admin">admin</option>
+              <option value="viewer">viewer</option>
+            </select>
+            <button class="btn" type="submit" {% if not is_admin %}disabled{% endif %}>Enregistrer le compte</button>
+          </div>
+        </form>
+
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Comptes panel enregistrés</h3>
+          <table>
+            <thead><tr><th>Discord ID</th><th>Pseudo</th><th>Accès</th><th>Action</th></tr></thead>
+            <tbody>
+              {% for acc in accounts %}
+                <tr>
+                  <td><code>{{ acc["discord_user_id"] }}</code></td>
+                  <td>{{ acc["username"] }}</td>
+                  <td>{{ acc["role_label"] }}</td>
+                  <td>
+                    {% if is_admin %}
+                      <form method="post" action="{{ url_for('action_account_del') }}" style="display:inline;">
+                        <input type="hidden" name="discord_user_id" value="{{ acc['discord_user_id'] }}">
+                        <button class="btn danger" type="submit">Suppr.</button>
+                      </form>
+                    {% else %}
+                      <span style="color:var(--muted);">Admin requis</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% else %}
+                <tr><td colspan="4" style="color:var(--muted);">Aucun compte</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- LOGS -->
@@ -411,40 +458,16 @@ def _guild_id() -> int:
     return int(raw) if raw.isdigit() else 0
 
 
-def _discord_api_json(url: str, *, token: str, token_type: str = "Bot"):
+def _discord_api_json(url: str, *, token: str):
     req = urllib.request.Request(
         url,
         method="GET",
         headers={
-            "Authorization": f"{token_type} {token}",
-            "User-Agent": "MythicBot-Studio/2.0",
+            "Authorization": f"Bot {token}",
+            "User-Agent": "MythicBot-Studio/2.1",
         },
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-def _post_oauth_token(code: str, redirect_uri: str) -> dict:
-    payload = urllib.parse.urlencode(
-        {
-            "client_id": _env("DISCORD_CLIENT_ID"),
-            "client_secret": _env("DISCORD_CLIENT_SECRET"),
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri,
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        "https://discord.com/api/v10/oauth2/token",
-        data=payload,
-        method="POST",
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-            "User-Agent": "MythicBot-Studio/2.0",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=12) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -472,38 +495,67 @@ def _fetch_guild_roles(guild_id: int) -> list[dict]:
         return []
 
 
-def _fetch_member_roles(guild_id: int, user_id: str) -> list[int]:
+def _fetch_member_profile(guild_id: int, user_id: str) -> tuple[list[int], str, str]:
     token = _env("DISCORD_TOKEN")
     if not guild_id or not token or not user_id:
-        return []
+        return [], "", ""
     try:
         member = _discord_api_json(
             f"https://discord.com/api/v10/guilds/{guild_id}/members/{user_id}",
             token=token,
         )
-        return [int(rid) for rid in member.get("roles", [])]
+        roles = [int(rid) for rid in member.get("roles", [])]
+        user_obj = member.get("user") or {}
+        username = str(user_obj.get("global_name") or user_obj.get("username") or "")
+        avatar = user_obj.get("avatar")
+        avatar_url = (
+            f"https://cdn.discordapp.com/avatars/{user_id}/{avatar}.png?size=128"
+            if avatar
+            else ""
+        )
+        return roles, username, avatar_url
     except Exception:
-        return []
+        return [], "", ""
 
 
-def _user_has_access(user_roles: list[int]) -> bool:
-    if not session.get("discord_user"):
+def _current_user() -> dict | None:
+    u = session.get("panel_user")
+    return u if isinstance(u, dict) and u.get("id") else None
+
+
+def _user_has_access(user: dict | None, user_roles: list[int]) -> bool:
+    if not user:
         return False
+    role_label = user.get("role_label", "viewer")
+    if role_label in ("admin", "staff"):
+        return True
     gid = _guild_id()
     allowed = set(db.get_allowed_roles(gid)) if gid else set()
     env_special = int(_env("SPECIAL_ROLE_ID", "0") or "0")
     if env_special:
         allowed.add(env_special)
-    if not allowed:
-        return False
     return any(rid in allowed for rid in user_roles)
+
+
+def _user_is_admin(user: dict | None) -> bool:
+    return bool(user and user.get("role_label") == "admin")
 
 
 def require_access(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        if not _user_has_access(session.get("discord_roles", [])):
-            return redirect(url_for("dashboard", msg="Accès refusé : rôle requis absent."))
+        user = _current_user()
+        if not _user_has_access(user, session.get("discord_roles", [])):
+            return redirect(url_for("dashboard", msg="Accès refusé : connecte-toi avec un compte staff/admin."))
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def require_admin(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not _user_is_admin(_current_user()):
+            return redirect(url_for("dashboard", msg="Action réservée aux comptes admin."))
         return fn(*args, **kwargs)
     return wrapper
 
@@ -518,71 +570,34 @@ def set_bot_status(*, online: bool, bot_name: str | None = None, bot_id: int | N
         BOT_STATE["guilds"] = guilds
 
 
-@app.route("/login")
-def login():
-    client_id = _env("DISCORD_CLIENT_ID")
-    redirect_uri = _env("OAUTH_REDIRECT_URI")
-    if not client_id or not redirect_uri:
-        return "Configure DISCORD_CLIENT_ID et OAUTH_REDIRECT_URI.", 400
-    state = secrets.token_urlsafe(24)
-    session["oauth_state"] = state
-    params = urllib.parse.urlencode(
-        {
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "response_type": "code",
-            "scope": "identify",
-            "state": state,
-        }
-    )
-    return redirect(f"https://discord.com/oauth2/authorize?{params}")
+@app.post("/login/password")
+def login_password():
+    password = request.form.get("password", "")
+    acc = db.verify_panel_password(password)
+    if not acc:
+        return redirect(url_for("dashboard", msg="Mot de passe invalide."))
+
+    uid = str(acc["discord_user_id"])
+    gid = _guild_id()
+    roles, live_name, avatar_url = _fetch_member_profile(gid, uid)
+
+    session.clear()
+    session["panel_user"] = {
+        "id": uid,
+        "username": live_name or str(acc["username"]),
+        "role_label": str(acc["role_label"]),
+        "avatar_url": avatar_url,
+    }
+    session["discord_roles"] = roles
+    db.add_log("PANEL_LOGIN", f"Connexion de {session['panel_user']['username']} ({uid})")
+    return redirect(url_for("dashboard", msg=f"Connecté : {session['panel_user']['username']} ({uid})."))
 
 
-@app.route("/callback")
-def callback():
-    if request.args.get("error"):
-        err = request.args.get("error_description") or request.args.get("error")
-        return redirect(url_for("dashboard", msg=f"OAuth refusé : {err}"))
-
-    expected_state = session.pop("oauth_state", "")
-    if not expected_state or request.args.get("state") != expected_state:
-        return redirect(url_for("dashboard", msg="State OAuth invalide (réessaie la connexion)."))
-
-    code = (request.args.get("code") or "").strip()
-    redirect_uri = _env("OAUTH_REDIRECT_URI")
-    if not code or not redirect_uri:
-        return redirect(url_for("dashboard", msg="Code OAuth manquant."))
-
-    try:
-        token_data = _post_oauth_token(code, redirect_uri)
-        access_token = (token_data.get("access_token") or "").strip()
-        user = _discord_api_json("https://discord.com/api/v10/users/@me", token=access_token, token_type="Bearer")
-        uid = str(user.get("id") or "")
-        avatar = user.get("avatar")
-        avatar_url = (
-            f"https://cdn.discordapp.com/avatars/{uid}/{avatar}.png?size=128"
-            if uid and avatar
-            else ""
-        )
-        gid = _guild_id()
-        roles = _fetch_member_roles(gid, uid) if gid else []
-        session.clear()
-        session["discord_user"] = {
-            "id": uid,
-            "username": user.get("username") or "Utilisateur",
-            "avatar_url": avatar_url,
-        }
-        session["discord_roles"] = roles
-        return redirect(url_for("dashboard", msg=f"Connecté en tant que {session['discord_user']['username']}."))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        return redirect(url_for("dashboard", msg=f"Erreur Discord ({exc.code}) : {body[:220]}"))
-    except Exception as exc:
-        return redirect(url_for("dashboard", msg=f"Erreur OAuth : {exc}"))
-
-
-@app.route("/logout")
+@app.get("/logout")
 def logout():
+    user = _current_user()
+    if user:
+        db.add_log("PANEL_LOGOUT", f"Déconnexion de {user['username']} ({user['id']})")
     session.clear()
     return redirect(url_for("dashboard", msg="Déconnecté."))
 
@@ -597,7 +612,8 @@ def action_level():
         return redirect(url_for("dashboard", msg="Paramètres invalides."))
     lvl = max(0, min(500, int(lvl_raw)))
     db.set_level(gid, int(uid_raw), lvl)
-    db.add_log("WEB_LVL", f"Niveau {lvl} -> {uid_raw} par {session['discord_user']['username']}")
+    user = _current_user()
+    db.add_log("WEB_LVL", f"Niveau {lvl} -> {uid_raw} par {user['username']}")
     return redirect(url_for("dashboard", msg=f"Niveau {lvl} appliqué à {uid_raw}."))
 
 
@@ -610,7 +626,8 @@ def action_reward_add():
     if not gid or not lvl_raw.isdigit() or not role_raw.isdigit():
         return redirect(url_for("dashboard", msg="Récompense invalide."))
     db.set_level_reward(gid, int(lvl_raw), int(role_raw))
-    db.add_log("WEB_REWARD", f"Niv {lvl_raw} -> rôle {role_raw} par {session['discord_user']['username']}")
+    user = _current_user()
+    db.add_log("WEB_REWARD", f"Niv {lvl_raw} -> rôle {role_raw} par {user['username']}")
     return redirect(url_for("dashboard", msg="Récompense enregistrée."))
 
 
@@ -619,9 +636,10 @@ def action_reward_add():
 def action_reward_del():
     gid = _guild_id()
     lvl_raw = (request.form.get("level") or "").strip()
-    if gid and lvl_raw.isdigit() and hasattr(db, "delete_level_reward"):
+    if gid and lvl_raw.isdigit():
         db.delete_level_reward(gid, int(lvl_raw))
-        db.add_log("WEB_REWARD_DEL", f"Niv {lvl_raw} supprimé par {session['discord_user']['username']}")
+        user = _current_user()
+        db.add_log("WEB_REWARD_DEL", f"Niv {lvl_raw} supprimé par {user['username']}")
     return redirect(url_for("dashboard", msg="Récompense retirée."))
 
 
@@ -634,8 +652,35 @@ def action_roles_multi():
     ids = [int(v) for v in request.form.getlist("role_ids") if v.isdigit()]
     db.set_allowed_roles(gid, ids)
     db.set_special_role(gid, ids[0] if ids else 0)
-    db.add_log("WEB_ROLES", f"Rôles autorisés -> {ids} par {session['discord_user']['username']}")
+    user = _current_user()
+    db.add_log("WEB_ROLES", f"Rôles autorisés -> {ids} par {user['username']}")
     return redirect(url_for("dashboard", msg=f"{len(ids)} rôle(s) autorisé(s) enregistré(s)."))
+
+
+@app.post("/action/account/save")
+@require_admin
+def action_account_save():
+    uid_raw = (request.form.get("discord_user_id") or "").strip()
+    username = (request.form.get("username") or "").strip()
+    password = (request.form.get("password") or "").strip()
+    role_label = (request.form.get("role_label") or "staff").strip()
+    if not uid_raw.isdigit() or len(password) < 6:
+        return redirect(url_for("dashboard", msg="ID Discord invalide ou mot de passe trop court (min. 6)."))
+    db.upsert_panel_account(int(uid_raw), username or uid_raw, password, role_label)
+    admin_user = _current_user()
+    db.add_log("PANEL_ACC_SAVE", f"Compte {uid_raw} ({role_label}) par {admin_user['username']}")
+    return redirect(url_for("dashboard", msg=f"Mot de passe enregistré pour {uid_raw}."))
+
+
+@app.post("/action/account/del")
+@require_admin
+def action_account_del():
+    uid_raw = (request.form.get("discord_user_id") or "").strip()
+    if uid_raw.isdigit():
+        db.delete_panel_account(int(uid_raw))
+        admin_user = _current_user()
+        db.add_log("PANEL_ACC_DEL", f"Compte {uid_raw} supprimé par {admin_user['username']}")
+    return redirect(url_for("dashboard", msg="Compte supprimé."))
 
 
 @app.route("/", methods=["GET", "HEAD"])
@@ -647,11 +692,17 @@ def dashboard():
     uptime = f"{h}h {m}m {s}s"
 
     gid = _guild_id()
-    user = session.get("discord_user")
+    user = _current_user()
     user_roles = session.get("discord_roles", [])
     if user and gid:
-        user_roles = _fetch_member_roles(gid, str(user["id"]))
-        session["discord_roles"] = user_roles
+        roles, live_name, avatar_url = _fetch_member_profile(gid, str(user["id"]))
+        user_roles = roles
+        session["discord_roles"] = roles
+        if live_name:
+            user["username"] = live_name
+        if avatar_url:
+            user["avatar_url"] = avatar_url
+        session["panel_user"] = user
 
     guild_roles = _fetch_guild_roles(gid)
     role_map = {r["id"]: r["name"] for r in guild_roles}
@@ -660,6 +711,7 @@ def dashboard():
     sanctions = db.get_sanctions(limit=50)
     logs = db.get_recent_logs(limit=50)
     leaderboard = db.get_leaderboard(gid, limit=25) if gid else []
+    accounts = db.list_panel_accounts()
 
     return render_template_string(
         DASHBOARD_HTML,
@@ -671,11 +723,13 @@ def dashboard():
         guild_roles=guild_roles,
         role_map=role_map,
         allowed_roles=allowed_roles,
-        has_access=_user_has_access(user_roles),
+        has_access=_user_has_access(user, user_roles),
+        is_admin=_user_is_admin(user),
         rewards=rewards,
         sanctions=sanctions,
         logs=logs,
         leaderboard=leaderboard,
+        accounts=accounts,
         flash_msg=request.args.get("msg", ""),
     )
 
