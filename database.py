@@ -272,6 +272,14 @@ def get_allowed_roles(guild_id: int) -> list[int]:
         legacy = get_special_role(guild_id)
         return [legacy] if legacy else []
 
+def delete_level_reward(guild_id: int, level: int) -> int:
+    with _connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM level_rewards WHERE guild_id = ? AND level = ?",
+            (guild_id, int(level)),
+        )
+        conn.commit()
+        return cur.rowcount
 
 def count_warns(guild_id: int, user_id: int) -> int:
     with _connect() as conn:
