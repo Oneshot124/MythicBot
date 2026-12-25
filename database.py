@@ -76,6 +76,19 @@ def init_db():
             )
             """
         )
+                conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS panel_accounts (
+                discord_user_id INTEGER PRIMARY KEY,
+                username TEXT NOT NULL,
+                role_label TEXT NOT NULL DEFAULT 'staff',
+                salt TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
 
         conn.commit()
 
