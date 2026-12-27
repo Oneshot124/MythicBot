@@ -4,6 +4,7 @@ import os
 import secrets
 import sqlite3
 from pathlib import Path
+import json
 
 DB_PATH = Path(os.getenv("DB_PATH", "mythicbot.db"))
 
@@ -184,6 +185,62 @@ def set_level(guild_id: int, user_id: int, level: int) -> tuple[int, int]:
         )
         conn.commit()
     return xp, lvl
+
+
+def save_colle_session(
+    guild_id: int,
+    user_id: int,
+    channel_id: int,
+    role_ids: list[int],
+    reason: str,
+    expires_at: float | None = None,
+) -> None:
+    payload = json.dumps([int(r) for r in role_ids])
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO colle_sessions (guild_id, user_id, channel_id, role_ids_json, reason, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                channel_id = excluded.channel_id,
+                role_ids_json = excluded.role_ids_json,
+                reason = excluded.reason,
+                expires_at = excluded.expires_at
+            """,
+            (int(guild_id), int(user_id), int(channel_id), payload, str(reason)[:400], expires_at),
+        )
+        conn.commit()
+
+
+def get_colle_session(guild_id: int, user_id: int) -> dict | None:
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT guild_id, user_id, channel_id, role_ids_json, reason, expires_at
+            FROM colle_sessions
+            WHERE guild_id = ? AND user_id = ?
+            """,
+            (int(guild_id), int(user_id)),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "guild_id": int(row["guild_id"]),
+            "user_id": int(row["user_id"]),
+            "channel_id": int(row["channel_id"]),
+            "role_ids": [int(x) for x in json.loads(row["role_ids_json"] or "[]")],
+            "reason": str(row["reason"]),
+            "expires_at": row["expires_at"],
+        }
+
+
+def delete_colle_session(guild_id: int, user_id: int) -> None:
+    with _connect() as conn:
+        conn.execute(
+            "DELETE FROM colle_sessions WHERE guild_id = ? AND user_id = ?",
+            (int(guild_id), int(user_id)),
+        )
+        conn.commit()
 
 
 def add_xp(guild_id: int, user_id: int, amount: int) -> tuple[int, int, bool]:
