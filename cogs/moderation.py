@@ -1,4 +1,5 @@
 from datetime import timedelta
+import time
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -10,6 +11,29 @@ from perme import is_staff_member
 class ModerationCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    async def _set_colle_channel_access(
+        self,
+        channel: discord.abc.GuildChannel,
+        member: discord.Member,
+        *,
+        allow: bool,
+        reason: str,
+    ) -> None:
+        if not isinstance(channel, (discord.TextChannel, discord.VoiceChannel, discord.StageChannel, discord.ForumChannel)):
+            return
+        if allow:
+            overwrite = channel.overwrites_for(member)
+            overwrite.view_channel = True
+            if isinstance(channel, discord.TextChannel):
+                overwrite.send_messages = True
+                overwrite.read_message_history = True
+            elif isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+                overwrite.connect = True
+                overwrite.speak = True
+            await channel.set_permissions(member, overwrite=overwrite, reason=reason)
+        else:
+            await channel.set_permissions(member, overwrite=None, reason=reason)
 
     @app_commands.command(name="mute", description="Mute un membre (minutes)")
     async def mute(self, interaction: discord.Interaction, membre: discord.Member, minutes: int, raison: str = "Mute"):
@@ -71,11 +95,9 @@ class ModerationCog(commands.Cog):
         if not user_id.strip().isdigit():
             await interaction.response.send_message("ID Discord invalide.", ephemeral=True)
             return
-
         uid = int(user_id.strip())
         try:
-            user_obj = discord.Object(id=uid)
-            await interaction.guild.unban(user_obj, reason=f"{raison} (par {interaction.user})")
+            await interaction.guild.unban(discord.Object(id=uid), reason=f"{raison} (par {interaction.user})")
             db.add_log("UNBAN", f"ID {uid} par {interaction.user} : {raison}")
             await interaction.response.send_message(f"🔓 Utilisateur `{uid}` débanni ({raison}).")
         except discord.NotFound:
@@ -116,7 +138,6 @@ class ModerationCog(commands.Cog):
         if not interaction.guild or not is_staff_member(interaction.user):
             await interaction.response.send_message("Permission refusée.", ephemeral=True)
             return
-
         if sanction_id is not None:
             deleted = db.delete_sanction(sanction_id)
             if not deleted:
@@ -128,11 +149,144 @@ class ModerationCog(commands.Cog):
             if removed_id is None:
                 await interaction.response.send_message(f"{membre.mention} n'a aucun warn à retirer.", ephemeral=True)
                 return
-
         remaining = db.count_warns(interaction.guild.id, membre.id)
         db.add_log("UNWARN", f"{membre} (warn #{removed_id} retiré, reste {remaining}) par {interaction.user}")
         await interaction.response.send_message(
             f"✅ Warn `#{removed_id}` retiré à {membre.mention} (**{remaining}** warn(s) restant(s))."
+        )
+
+    @app_commands.command(name="colle", description="Sauvegarde et retire les rôles d'un membre, accès à 1 seul salon")
+    @app_commands.describe(
+        membre="Membre à mettre en colle",
+        salon="Seul salon auquel le membre aura accès pendant la colle",
+        heures="Durée indicative en heures (0 = illimité jusqu'à /colle_fin)",
+        raison="Motif de la colle",
+    )
+    async def colle(
+        self,
+        interaction: discord.Interaction,
+        membre: discord.Member,
+        salon: discord.abc.GuildChannel,
+        heures: app_commands.Range[int, 0, 168] = 1,
+        raison: str = "Heure de colle",
+    ):
+        guild = interaction.guild
+        if not guild or not is_staff_member(interaction.user):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+
+        bot_member = guild.me
+        if not bot_member or not bot_member.guild_permissions.manage_roles:
+            await interaction.response.send_message("Il me manque la permission **Gérer les rôles**.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        removable_roles = [
+            r
+            for r in membre.roles
+            if not r.is_default() and not r.managed and r < bot_member.top_role
+        ]
+        locked_roles = [r for r in membre.roles if not r.is_default() and r not in removable_roles]
+        saved_ids = [r.id for r in removable_roles]
+
+        expires_at = time.time() + (heures * 3600) if heures > 0 else None
+        duree_txt = f"{heures}h" if heures > 0 else "manuel"
+        reason_txt = f"/colle ({duree_txt}) par {interaction.user} : {raison}"
+
+        removed_count = 0
+        failed_roles = 0
+        if removable_roles:
+            try:
+                await membre.remove_roles(*removable_roles, reason=reason_txt)
+                removed_count = len(removable_roles)
+            except discord.Forbidden:
+                for r in removable_roles:
+                    try:
+                        await membre.remove_roles(r, reason=reason_txt)
+                        removed_count += 1
+                    except discord.Forbidden:
+                        failed_roles += 1
+
+        try:
+            await self._set_colle_channel_access(salon, membre, allow=True, reason=reason_txt)
+        except discord.Forbidden:
+            await interaction.followup.send(
+                "Impossible de modifier les permissions du salon choisi (vérifie **Gérer les permissions**).",
+                ephemeral=True,
+            )
+            return
+
+        db.save_colle_session(guild.id, membre.id, salon.id, saved_ids, raison, expires_at)
+        db.add_sanction(guild.id, membre.id, "colle", interaction.user.id, f"{raison} (salon #{salon.name})", duree_txt)
+        db.add_log("COLLE", f"{membre} en colle dans #{salon.name} ({removed_count} rôle(s) retirés) par {interaction.user}")
+
+        locked_note = ""
+        if locked_roles:
+            locked_names = ", ".join(r.name for r in locked_roles)
+            locked_note = f"\n⚠️ Rôles non retirables (hiérarchie/managé) : {locked_names}"
+
+        await interaction.followup.send(
+            f"📝 {membre.mention} mis en colle (**{duree_txt}**) dans {salon.mention}.\n"
+            f"• Rôles sauvegardés & retirés : **{removed_count}** (échecs : **{failed_roles}**)"
+            f"{locked_note}",
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="colle_fin", description="Termine la colle et restaure les rôles sauvegardés")
+    @app_commands.describe(membre="Membre à libérer de colle")
+    async def colle_fin(self, interaction: discord.Interaction, membre: discord.Member):
+        guild = interaction.guild
+        if not guild or not is_staff_member(interaction.user):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
+
+        session = db.get_colle_session(guild.id, membre.id)
+        if not session:
+            await interaction.response.send_message(f"Aucune colle active trouvée pour {membre.mention}.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        bot_member = guild.me
+        reason_txt = f"/colle_fin par {interaction.user}"
+
+        channel = guild.get_channel(session["channel_id"])
+        if channel:
+            try:
+                await self._set_colle_channel_access(channel, membre, allow=False, reason=reason_txt)
+            except discord.Forbidden:
+                pass
+
+        roles_to_restore = [
+            guild.get_role(rid)
+            for rid in session["role_ids"]
+        ]
+        valid_roles = [
+            r
+            for r in roles_to_restore
+            if r is not None and not r.managed and bot_member and r < bot_member.top_role
+        ]
+
+        restored = 0
+        if valid_roles:
+            try:
+                await membre.add_roles(*valid_roles, reason=reason_txt)
+                restored = len(valid_roles)
+            except discord.Forbidden:
+                for r in valid_roles:
+                    try:
+                        await membre.add_roles(r, reason=reason_txt)
+                        restored += 1
+                    except discord.Forbidden:
+                        pass
+
+        db.delete_colle_session(guild.id, membre.id)
+        db.add_log("COLLE_FIN", f"{membre} libéré ({restored} rôle(s) restaurés) par {interaction.user}")
+
+        await interaction.followup.send(
+            f"✅ Colle terminée pour {membre.mention} : **{restored}** rôle(s) restauré(s).",
+            ephemeral=True,
         )
 
     @app_commands.command(name="casier", description="Voir les sanctions d'un membre")
@@ -155,50 +309,7 @@ class ModerationCog(commands.Cog):
         n = max(1, min(100, nombre))
         deleted = await interaction.channel.purge(limit=n)
         await interaction.response.send_message(f"🧹 {len(deleted)} message(s) supprimé(s).", ephemeral=True)
-    @app_commands.command(name="colle", description="Met un membre en heure de colle (enregistrée dans le casier)")
-    @app_commands.describe(
-        membre="Membre concerné",
-        heures="Nombre d'heures de colle (1 à 24)",
-        raison="Motif de la colle",
-        mute_duree="Optionnel : mute automatique en minutes pendant la sanction (0 = aucun)",
-    )
-    async def colle(
-        self,
-        interaction: discord.Interaction,
-        membre: discord.Member,
-        heures: app_commands.Range[int, 1, 24],
-        raison: str = "Heure de colle",
-        mute_duree: app_commands.Range[int, 0, 1440] = 0,
-    ):
-        if not interaction.guild or not is_staff_member(interaction.user):
-            await interaction.response.send_message("Permission refusée.", ephemeral=True)
-            return
 
-        duree_txt = f"{heures}h"
-        db.add_sanction(
-            interaction.guild.id,
-            membre.id,
-            "colle",
-            interaction.user.id,
-            raison,
-            duree_txt,
-        )
-        db.add_log("COLLE", f"{membre} ({duree_txt}) par {interaction.user} : {raison}")
-
-        extra = ""
-        if mute_duree > 0:
-            try:
-                await membre.timeout(
-                    discord.utils.utcnow() + timedelta(minutes=int(mute_duree)),
-                    reason=f"Heure de colle ({duree_txt}) : {raison}",
-                )
-                extra = f"\n🔇 Timeout appliqué pendant **{mute_duree} min**."
-            except discord.Forbidden:
-                extra = "\n⚠️ Colle enregistrée, mais timeout impossible (permissions/hiérarchie)."
-
-        await interaction.response.send_message(
-            f"📝 {membre.mention} reçoit **{duree_txt}** de colle — *{raison}*{extra}"
-        )
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(ModerationCog(bot))
