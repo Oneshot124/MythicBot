@@ -7,7 +7,6 @@ from keep_alive import set_bot_status, start_keep_alive
 
 EXTENSIONS = (
     "cogs.moderation",
-    "cogs.niveaux",
     "cogs.roles_setup",
     "cogs.salons",
 )
