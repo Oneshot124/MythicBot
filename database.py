@@ -101,7 +101,22 @@ def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
             """
+            
         )
+                conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS colle_sessions (
+                guild_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                channel_id INTEGER NOT NULL,
+                role_ids_json TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                expires_at REAL,
+                PRIMARY KEY (guild_id, user_id)
+            )
+            """
+        )
+
         conn.commit()
 
 
