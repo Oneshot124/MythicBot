@@ -104,7 +104,7 @@ def init_db() -> None:
             """
             
         )
-                conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS colle_sessions (
                 guild_id INTEGER NOT NULL,
