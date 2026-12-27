@@ -155,7 +155,50 @@ class ModerationCog(commands.Cog):
         n = max(1, min(100, nombre))
         deleted = await interaction.channel.purge(limit=n)
         await interaction.response.send_message(f"🧹 {len(deleted)} message(s) supprimé(s).", ephemeral=True)
+    @app_commands.command(name="colle", description="Met un membre en heure de colle (enregistrée dans le casier)")
+    @app_commands.describe(
+        membre="Membre concerné",
+        heures="Nombre d'heures de colle (1 à 24)",
+        raison="Motif de la colle",
+        mute_duree="Optionnel : mute automatique en minutes pendant la sanction (0 = aucun)",
+    )
+    async def colle(
+        self,
+        interaction: discord.Interaction,
+        membre: discord.Member,
+        heures: app_commands.Range[int, 1, 24],
+        raison: str = "Heure de colle",
+        mute_duree: app_commands.Range[int, 0, 1440] = 0,
+    ):
+        if not interaction.guild or not is_staff_member(interaction.user):
+            await interaction.response.send_message("Permission refusée.", ephemeral=True)
+            return
 
+        duree_txt = f"{heures}h"
+        db.add_sanction(
+            interaction.guild.id,
+            membre.id,
+            "colle",
+            interaction.user.id,
+            raison,
+            duree_txt,
+        )
+        db.add_log("COLLE", f"{membre} ({duree_txt}) par {interaction.user} : {raison}")
+
+        extra = ""
+        if mute_duree > 0:
+            try:
+                await membre.timeout(
+                    discord.utils.utcnow() + timedelta(minutes=int(mute_duree)),
+                    reason=f"Heure de colle ({duree_txt}) : {raison}",
+                )
+                extra = f"\n🔇 Timeout appliqué pendant **{mute_duree} min**."
+            except discord.Forbidden:
+                extra = "\n⚠️ Colle enregistrée, mais timeout impossible (permissions/hiérarchie)."
+
+        await interaction.response.send_message(
+            f"📝 {membre.mention} reçoit **{duree_txt}** de colle — *{raison}*{extra}"
+        )
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(ModerationCog(bot))
