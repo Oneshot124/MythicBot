@@ -119,5 +119,6 @@ class RoleDeleteView(discord.ui.View):
             )
             return False
         return True
-
     
+async def setup(bot: commands.Bot):
+    await bot.add_cog(ModerationCog(bot))
