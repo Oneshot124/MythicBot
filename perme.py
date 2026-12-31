@@ -4,12 +4,16 @@ import discord
 import database as db
 
 SPECIAL_ROLE_ID = int(os.getenv("SPECIAL_ROLE_ID", "0") or "0")
-
-# Optionnel : mets ici l'ID de ton rôle directement si tu ne veux pas passer par Render
 OWNER_ROLE_ID = int(os.getenv("OWNER_ROLE_ID", "0") or "0")
 
-# Optionnel : garde ton ID Discord en secours pour ne jamais te bloquer hors du bot
+
 BOT_OWNER_ID = int(os.getenv("BOT_OWNER_ID", "0") or "0")
+
+
+def is_bot_owner(user: discord.abc.User | None) -> bool:
+    if user is None:
+        return False
+    return bool(BOT_OWNER_ID and user.id == BOT_OWNER_ID)
 
 
 def _configured_role_ids(guild_id: int) -> set[int]:
@@ -31,16 +35,17 @@ def get_allowed_role_ids(guild_id: int) -> set[int]:
     return _configured_role_ids(guild_id)
 
 
-def _has_exclusive_access(member: discord.abc.User) -> bool:
-    if not isinstance(member, discord.Member):
+def _has_exclusive_access(user: discord.abc.User | None) -> bool:
+    if user is None:
         return False
-    if BOT_OWNER_ID and member.id == BOT_OWNER_ID:
+    if is_bot_owner(user):
         return True
-    allowed_ids = _configured_role_ids(member.guild.id)
+    if not isinstance(user, discord.Member):
+        return False
+    allowed_ids = _configured_role_ids(user.guild.id)
     if not allowed_ids:
-        # Secours uniquement si aucun rôle n'est configuré (évite un lock total)
-        return member.guild_permissions.administrator
-    return any(role.id in allowed_ids for role in member.roles)
+        return user.guild_permissions.administrator
+    return any(role.id in allowed_ids for role in user.roles)
 
 
 def is_special_role(member: discord.abc.User) -> bool:
